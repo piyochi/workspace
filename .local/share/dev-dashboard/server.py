@@ -8,6 +8,7 @@
   GET  /api/pane     … [n] の枠の画面の文字と、起動できるモード
   GET  /api/memo     … 自由メモ（memo.json）。POST /api/memo {text, base} で保存（base が古ければ 409）
   GET  /api/links    … AI（Claude / Codex）が出した文章の URL（直近7日・新しい順。cat=種類・q=フリーワード）
+  GET  /api/spec_qa  … 仕様 Q&A（~/.local/share/ticket-v2/spec-qa）の検索（q=空白区切りで AND・cat=大分類・unsure=1 で _要確認 も）
   GET  /api/redmine  … 自分担当の未完了チケット（5分キャッシュ、refresh=1 で取り直し）と、各チケットの枠・ブランチ・issue docs、
                        今日（朝 4:00 以降）の作業（today）と、今日作業した担当外・完了済みのチケット（today_extra）
   GET  /api/watch    … hub の監視（/na-order で固定したチケットの枠・段階・状態。refresh=1 でその場で判定、tickets=番号… で確かめる）
@@ -1566,6 +1567,64 @@ def slot_by_path():
         if pid and codex_rollouts.get(pid):
             out[codex_rollouts[pid]] = f"{label} codex"
     return out
+
+
+# ---- 仕様 Q&A（~/.local/share/ticket-v2/spec-qa/*.md。spec_qa_extract.py render が作る）を検索する ----
+SPEC_QA_DIR = os.path.expanduser("~/.local/share/ticket-v2/spec-qa")
+spec_qa_cache = {"sig": None, "items": []}
+spec_qa_lock = threading.Lock()
+
+
+def spec_qa_items():
+    """Q&A を1件ずつに分けた一覧。ファイルの更新日時が変わったときだけ読み直す。"""
+    paths = sorted(glob.glob(os.path.join(SPEC_QA_DIR, "*.md")) + glob.glob(os.path.join(SPEC_QA_DIR, "_要確認", "*.md")))
+    paths = [p for p in paths if os.path.basename(p) != "README.md"]
+    sig = tuple((p, os.path.getmtime(p)) for p in paths)
+    with spec_qa_lock:
+        if spec_qa_cache["sig"] == sig:
+            return spec_qa_cache["items"]
+        items = []
+        for p in paths:
+            unsure = os.path.basename(os.path.dirname(p)) == "_要確認"
+            cat = os.path.splitext(os.path.basename(p))[0]
+            section, cur = "", None
+            with open(p, encoding="utf-8") as f:
+                for line in f:
+                    line = line.rstrip("\n")
+                    if line.startswith("### Q"):
+                        cur = {"cat": cat, "unsure": unsure, "section": section,
+                               "q": re.sub(r"^###\s*Q[.．]?\s*", "", line), "body": []}
+                        items.append(cur)
+                    elif line.startswith("## "):
+                        section, cur = line[3:].strip(), None
+                    elif cur is not None and line.strip() and not line.startswith("# "):
+                        cur["body"].append(line)
+        for i, v in enumerate(items):
+            v["id"] = i
+            v["text"] = (v["q"] + "\n" + "\n".join(v["body"]) + "\n" + v["section"]).lower()
+        spec_qa_cache.update(sig=sig, items=items)
+        return items
+
+
+def spec_qa_query(cat, q, unsure, offset, limit):
+    """仕様 Q&A を絞り込む（q は空白区切りで全部を含むもの。問いに含むものを先に並べる）。"""
+    items = spec_qa_items()
+    pool = [v for v in items if unsure or not v["unsure"]]
+    cats = {}
+    for v in pool:
+        key = ("_要確認/" if v["unsure"] else "") + v["cat"]
+        cats[key] = cats.get(key, 0) + 1
+    if cat:
+        want_unsure = cat.startswith("_要確認/")
+        name = cat.removeprefix("_要確認/")
+        pool = [v for v in pool if v["cat"] == name and v["unsure"] == want_unsure]
+    if q:
+        words = q.lower().split()
+        pool = [v for v in pool if all(w in v["text"] for w in words)]
+        pool.sort(key=lambda v: -sum(w in v["q"].lower() for w in words))
+    page = [{k: v[k] for k in ("id", "cat", "unsure", "section", "q", "body")} for v in pool[offset:offset + limit]]
+    return {"total": len(pool), "all": len(items), "items": page,
+            "cats": sorted(cats.items(), key=lambda kv: (kv[0].startswith("_要確認/"), -kv[1]))}
 
 
 def links_query(cat, q, offset, limit):
@@ -4100,6 +4159,15 @@ def send_skill(slot, skill, text, n, t, override=None):
     ok, cleared = clear_other(slot, n)
     if not ok:
         return False, cleared
+    ok, msg = switch_model(slot, model, effort)
+    if not ok:
+        return False, msg
+    ok, msg = na_to_send(slot, text)
+    return ok, cleared + f"{msg}（{model}・{effort}" + (f"・{why}" if why else "") + "）"
+
+
+def switch_model(slot, model, effort):
+    """枠に /model・/effort を送る（「Switch model?」は Yes で閉じ、書き換わった既定は元へ戻す）。(成功したか, 失敗の文)"""
     try:
         with open(CLAUDE_SETTINGS, encoding="utf-8") as f:
             before = f.read()
@@ -4115,8 +4183,218 @@ def send_skill(slot, skill, text, n, t, override=None):
                 return False, f"{cmd} の「Switch model?」の確認を閉じられません。その枠の画面を確認してください"
     finally:
         _restore_claude_settings(before)
-    ok, msg = na_to_send(slot, text)
-    return ok, cleared + f"{msg}（{model}・{effort}" + (f"・{why}" if why else "") + "）"
+    return True, ""
+
+
+# ---- 枠の中での作業の移り変わりでモデルを選び直す（2026-11-28） ----
+# hub が送るスキルの前には /model・/effort が入るが、枠の中で Claude が Skill ツールで次の作業へ進むと判定が入らず、
+# 最初のモデルのまま走った（2026-11-27 環境4 #14862・環境5 #14959 の ct-redmine（sonnet）→ ct-review-2pass。
+# ユーザー「最初に決めたモデルで走るのはまずい」）。枠の PreToolUse(Skill) hook（model_switch.py）が呼んだスキルを
+# /api/model-switch/request に送り、ここで判定する。切り替えるときは Skill を止めさせ、枠が入力待ちになったら
+# model_switch_loop が /compact（会話が大きいときだけ）→ /model → /effort → 送り直し（圧縮したときは /ct-handoff 続きから）を送る
+MS_DIR = os.path.join(HUB_STATE_DIR, "model_switch")  # 切り替え待ち（ペインごとに1つ）
+MS_LOG = os.path.join(HUB_STATE_DIR, "model_switch.log")
+MS_ALIAS = {"ct-pr-turn": "pr-turn", "ct-review-2pass": "pr-turn", "ct-pr-review": "pr-turn", "ct-commit": "commit"}
+MS_COMPOSITE = {"pr-turn", "ct-finish", "ct-ship-loop", "ct-fix-loop"}  # 途中で部品のスキル（ct-sweep・ct-verify 等）を呼ぶもの
+MS_COMPACT_AT = 150_000  # これ以上の会話は圧縮してから切り替える（圧縮後は 12〜13 万から再開するので、これ未満では得が小さい）
+MS_DOWN_MIN = 200_000    # 下げる切り替えは、会話がこれ以上（どうせ圧縮した方が得）のときだけ。小さい作業のために下げると切り替えの分だけ損
+MS_TIMEOUT = 20 * 60
+MS_IDLE_SEC = 4
+MODEL_RANK = {"haiku": 0, "sonnet": 1, "opus": 2, "fable": 3}
+_ms_idle_since = {}
+
+
+def ms_key(skill):
+    s = (skill or "").split(":")[-1]
+    return MS_ALIAS.get(s, s)
+
+
+def ms_path(pane):
+    return os.path.join(MS_DIR, f"{pane.lstrip('%')}.json")
+
+
+def ms_log(rec):
+    try:
+        os.makedirs(HUB_STATE_DIR, exist_ok=True)
+        with open(MS_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": time.strftime("%F %T"), **rec}, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def model_switch_decide(req):
+    """hook（model_switch.py）からの問い合わせ。切り替えるなら切り替え待ちを置いて action=switch を返す。
+    dry（スキル名の無い指示の分類。ログだけ）は判定だけ返す。"""
+    pane, skill, dry = str(req.get("pane") or ""), str(req.get("skill") or ""), bool(req.get("dry"))
+    key = ms_key(skill)
+    if key not in MODEL_TABLE:
+        return {"action": "pass", "why": "入口のスキルではない"}
+
+    def out(action, why, **kw):
+        rec = {"action": action, "why": why, **kw}
+        if not dry:
+            ms_log({"kind": "hook", "pane": pane, "skill": skill, **rec})
+        return rec
+
+    flow = next((ms_key(x) for x in req.get("recent") or [] if ms_key(x) in MODEL_TABLE), "")
+    if flow in MS_COMPOSITE:
+        return out("pass", f"{flow} の途中の部品")
+    if flow == key:
+        return out("pass", "同じ作業の続き")
+    s = next((x for x in ai_panes().get("slots", []) if x.get("pane") == pane and x.get("kind") == "claude"), None)
+    if not s:
+        return out("pass", "hub の枠ではない")
+    if not dry and os.path.exists(HUB_PAUSE):
+        return out("pass", "自動の依頼を止めている（paused）")
+    if not dry and os.path.exists(ms_path(pane)):
+        return out("pass", "切り替え待ちが既にある")
+    model, effort = MODEL_TABLE[key]
+    cm = next((k for k in MODEL_RANK if k in str(req.get("model") or "").lower()), None)
+    ce = req.get("effort") if req.get("effort") in EFFORTS else None
+    if cm is None:
+        return out("pass", "今のモデルが分からない")
+    cur = f"{cm}・{ce or '?'}"
+    dm = MODEL_RANK[model] - MODEL_RANK[cm]
+    de = EFFORTS.index(effort) - EFFORTS.index(ce) if ce else 0
+    if dm == 0 and de == 0:
+        return out("pass", "同じモデル・深さ", cur=cur)
+    ctx = int(req.get("ctx") or 0)
+    if not (dm > 0 or (dm == 0 and de > 0)) and ctx < MS_DOWN_MIN:
+        return out("pass", f"下げる切り替えは会話が {MS_DOWN_MIN // 1000}k 未満なので見送り", model=model, effort=effort, cur=cur, ctx=ctx)
+    compact = ctx >= MS_COMPACT_AT
+    if not dry:
+        os.makedirs(MS_DIR, exist_ok=True)
+        with open(ms_path(pane), "w", encoding="utf-8") as f:
+            json.dump({"pane": pane, "slot": s["slot"], "sid": req.get("session_id") or "", "transcript": req.get("transcript") or "",
+                       "skill": skill, "args": str(req.get("args") or ""), "model": model, "effort": effort, "compact": compact,
+                       "cur": cur, "ctx": ctx, "stage": "wait_stop", "at": time.time()}, f, ensure_ascii=False)
+    return out("switch", f"{flow or '?'} → {key}", model=model, effort=effort, cur=cur, ctx=ctx, compact=compact)
+
+
+def _ms_compacted_since(transcript, since):
+    """記録ファイルに since より後の圧縮（compact_boundary）があるか。"""
+    from datetime import datetime
+    try:
+        size = os.path.getsize(transcript)
+        with open(transcript, "rb") as f:
+            f.seek(max(0, size - 2_000_000))
+            lines = f.read().decode("utf-8", "ignore").splitlines()
+    except OSError:
+        return False
+    for line in reversed(lines):
+        if '"compact_boundary"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+            if datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp() > since:
+                return True
+        except (ValueError, KeyError):
+            continue
+    return False
+
+
+def _ms_handoff_saved(sid, since):
+    """そのセッションが since より後に引き継ぎ（2行目 session=）を保存したか。"""
+    d = os.path.expanduser("~/.claude/tmp/ct-handoff")
+    try:
+        names = [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".md")]
+    except OSError:
+        return False
+    for p in names:
+        try:
+            if os.path.getmtime(p) <= since:
+                continue
+            with open(p, encoding="utf-8") as f:
+                if f"session={sid}" in f.readline() + f.readline():
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def _ms_finish(r, ok, msg):
+    try:
+        os.remove(ms_path(r["pane"]))
+    except OSError:
+        pass
+    _ms_idle_since.pop(r["pane"], None)
+    head = f"[{r['slot']}] のモデルを {r['cur']} → {r['model']}・{r['effort']} に切り替え（{r['skill']} の前"
+    note = (f"🔀 {head}" + ("・圧縮つき" if r.get("compacted") else "") + "）") if ok else f"⚠️ {head}）に失敗: {msg}"
+    ms_log({"kind": "switch-done" if ok else "switch-failed", "pane": r["pane"], "slot": r["slot"], "skill": r["skill"],
+            "model": r["model"], "effort": r["effort"], "cur": r["cur"], "compacted": bool(r.get("compacted")), "msg": msg[:200]})
+    tmux_notify(note[:150])
+    print(f"{time.strftime('%F %T')} {note}", file=sys.stderr, flush=True)
+
+
+def model_switch_check():
+    """切り替え待ちの枠が入力待ちになったら、順に送る。自動の依頼を止めている（paused）間は送らない（待ちは残す）。"""
+    if os.path.exists(HUB_PAUSE):
+        return
+    try:
+        files = [os.path.join(MS_DIR, n) for n in os.listdir(MS_DIR) if n.endswith(".json")]
+    except OSError:
+        return
+    now = time.time()
+    for p in files:
+        try:
+            with open(p, encoding="utf-8") as f:
+                r = json.load(f)
+        except (OSError, ValueError):
+            continue
+        pane = r["pane"]
+        if now - r["at"] > MS_TIMEOUT:
+            _ms_finish(r, False, f"{MS_TIMEOUT // 60} 分たっても終わらないので取りやめました（段階: {r['stage']}・{r.get('last_error') or '枠が入力待ちにならない'}）")
+            continue
+        state = tmux("show-options", "-pqv", "-t", pane, "@ai_state").stdout.strip()
+        if state not in ("idle", "") or not claude_input_empty(pane):
+            _ms_idle_since.pop(pane, None)
+            continue
+        if now - _ms_idle_since.setdefault(pane, now) < MS_IDLE_SEC:
+            continue
+        # 送れなかったとき（裏の作業の知らせで一時的に処理中になった等）は打ち切らず、次の回にやり直す（MS_TIMEOUT まで）
+        def save(**kw):
+            r.update(kw)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(r, f, ensure_ascii=False)
+            _ms_idle_since.pop(pane, None)
+
+        if r["stage"] == "wait_stop":
+            # 引き継ぎを保存しないまま終えたら、圧縮すると続きが分からなくなるので /model だけにする
+            if r["compact"] and _ms_handoff_saved(r["sid"], r["at"]):
+                ok, msg = na_to_send(r["slot"], "/compact")
+                save(**({"stage": "compacting", "compact_at": time.time()} if ok else {"last_error": f"/compact: {msg}"[:200]}))
+                continue
+            r["stage"] = "switch"
+        if r["stage"] == "compacting":
+            if not _ms_compacted_since(r["transcript"], r["compact_at"] - 5):
+                continue
+            # 圧縮の後の「/ct-handoff 続きから」は、モデルを切り替えてからこちらで送る（handoff_auto の idle が先に送らないように印を消す）
+            try:
+                os.remove(os.path.join(HANDOFF_AUTO_DIR, f"{r['sid']}.restore-pending"))
+            except OSError:
+                pass
+            r.update(stage="switch", compacted=True)
+        if r["stage"] == "switch":
+            ok, msg = switch_model(r["slot"], r["model"], r["effort"])
+            save(**({"stage": "resend"} if ok else {"last_error": msg[:200]}))
+            if not ok:
+                continue
+        if r["stage"] == "resend":
+            text = "/ct-handoff 続きから" if r.get("compacted") else f"/{r['skill']} {r['args']}".strip()
+            ok, msg = na_to_send(r["slot"], text)
+            if ok:
+                _ms_finish(r, True, msg)
+            else:
+                save(last_error=f"{text[:40]}: {msg}"[:200])
+
+
+def model_switch_loop():
+    while True:
+        try:
+            model_switch_check()
+        except Exception as e:  # 失敗しても次の回でやり直す
+            print(f"{time.strftime('%F %T')} モデルの切り替えの確認に失敗: {e}", file=sys.stderr, flush=True)
+        time.sleep(3)
 
 
 def _auto_record(auto, n, slot, skill, text, ok, msg, key=None):
@@ -4685,6 +4963,26 @@ def claude_input_empty(pane_id):
     return not text.replace("\xa0", " ").strip()
 
 
+def _handoff_awaiting(sid):
+    """そのセッションが書いた引き継ぎ（2行目 session=）が、まだ読み直されていない（1行目 awaiting-restore）か。"""
+    d = os.path.expanduser("~/.claude/tmp/ct-handoff")
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return False
+    for n in names:
+        if not n.endswith(".md"):
+            continue
+        try:
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                head = f.readline() + f.readline()
+        except OSError:
+            continue
+        if f"session={sid}" in head and "awaiting-restore" in head:
+            return True
+    return False
+
+
 def defer_check(slots):
     """圧縮を延ばした（handoff_auto.py defer）まま止まった枠に /compact を送る。
     延ばした後は「待っているもの」が届いたら判断し直す作りだが、待っているものが実は何も動いていないと永久に止まる
@@ -4700,7 +4998,9 @@ def defer_check(slots):
                 sid = os.path.basename(json.load(f)["transcript_path"]).removesuffix(".jsonl")
             # .deferred（延ばした）か .compact-pending（区切りと判断したが hook の /compact が来ない。2026-11-27 [3] #14625 で 9 分止まった）
             marks = [os.path.join(HANDOFF_AUTO_DIR, f"{sid}.{x}") for x in ("deferred", "compact-pending")]
-            mt = max(os.path.getmtime(m) for m in marks if os.path.exists(m))
+            mt = max([os.path.getmtime(m) for m in marks if os.path.exists(m)], default=None)
+            if mt is None and not os.path.exists(os.path.join(HANDOFF_AUTO_DIR, f"{sid}.restore-pending")):
+                raise ValueError
         except (OSError, ValueError, KeyError, TypeError):
             _defer_idle_since.pop(key, None)
             continue
@@ -4708,6 +5008,17 @@ def defer_check(slots):
             _defer_idle_since.pop(key, None)
             continue
         since = _defer_idle_since.setdefault(key, now)
+        # 圧縮の後、hook の「/ct-handoff 続きから」が来ずに入力待ちで止まる（2026-11-27 [3] #14625）。3分で送る
+        rp = os.path.join(HANDOFF_AUTO_DIR, f"{sid}.restore-pending")
+        if os.path.exists(rp) and not os.path.exists(os.path.join(HANDOFF_AUTO_DIR, f"{sid}.compact-pending")):
+            rmt = os.path.getmtime(rp)
+            if now - max(since, rmt) >= 180 and _defer_sent.get(key) != ("r", rmt) and _handoff_awaiting(sid) and claude_input_empty(key):
+                _defer_sent[key] = ("r", rmt)
+                ok, msg = na_to_send(s["slot"], "/ct-handoff 続きから")
+                note = f"⏩ [{s['slot']}] は圧縮の後の読み直しが始まらず止まっていたので /ct-handoff 続きから を送りました" + ("" if ok else f"（失敗: {msg}）")
+                tmux_notify(note[:150])
+                print(f"{time.strftime('%F %T')} {note}", file=sys.stderr, flush=True)
+            continue
         if now - max(since, mt) < DEFER_STUCK or _defer_sent.get(key) == mt or not claude_input_empty(key):
             continue
         _defer_sent[key] = mt
@@ -4884,6 +5195,17 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     print(f"{time.strftime('%F %T')} リンクの収集に失敗: {e}", file=sys.stderr, flush=True)
             self.send_json(links_query(self.query.get("cat", [""])[0], self.query.get("q", [""])[0].strip(), offset, limit))
+        elif self.path == "/api/spec_qa":
+            try:
+                offset = max(0, int(self.query.get("offset", ["0"])[0]))
+                limit = min(500, max(1, int(self.query.get("limit", ["20"])[0])))
+            except ValueError:
+                offset, limit = 0, 20
+            try:
+                self.send_json(spec_qa_query(self.query.get("cat", [""])[0], self.query.get("q", [""])[0].strip(),
+                                             self.query.get("unsure", [""])[0] == "1", offset, limit))
+            except OSError as e:
+                self.send_json({"error": f"Q&A を読めませんでした: {e}"}, 500)
         elif self.path == "/api/redmine":
             if self.query.get("refresh", [""])[0] == "1":
                 redmine_cache["at"] = 0
@@ -4983,6 +5305,8 @@ class Handler(BaseHTTPRequestHandler):
             set_pane_label(p["id"], label)
             remember_label(slot, label[:LABEL_MAX])
             return self.send_json({"ok": True, "label": label[:LABEL_MAX]})
+        if self.path == "/api/model-switch/request":  # 枠の PreToolUse(Skill) hook（model_switch.py）から
+            return self.send_json(model_switch_decide(req))
         if self.path == "/api/watch/remove":  # 監視の行の 🗑（/na-order -番号 と同じ）
             n = str(req.get("ticket") or "")
             if not re.fullmatch(r"\d{4,6}", n):
@@ -5111,6 +5435,7 @@ def main():
     threading.Thread(target=today_loop, daemon=True).start()
     threading.Thread(target=pr_loop, daemon=True).start()
     threading.Thread(target=watch_loop, daemon=True).start()
+    threading.Thread(target=model_switch_loop, daemon=True).start()
     httpd = ThreadingHTTPServer((cfg["bind"], cfg["port"]), Handler)
     print(f"dev-dashboard: {cfg['bind']}:{cfg['port']} 許可: {', '.join(cfg['allow_ips'])}", flush=True)
     httpd.serve_forever()

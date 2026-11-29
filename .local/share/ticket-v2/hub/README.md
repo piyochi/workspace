@@ -90,6 +90,9 @@
     - `sweep`・`scope` 付きのチケットは ct-architect・ct-planner を xhigh に。同じスキルを頼み直したら1段上げる（sonnet→opus、深さ +1）。`model=fable`・`effort=xhigh` を付けるとその1回だけ上書き
     - `/model`・`/effort` は `~/.claude/settings.json` の既定（model・modelSettings）も書き換えるので、送った直後にダッシュボードが元へ戻す（戻しても枠の会話のモデルはそのまま）
     - 会話の途中で `/model` を送ると「Switch model?（履歴を読み直すので遅くなる）」の確認が出るので、ダッシュボードが Enter で Yes を選ぶ
+    - **枠の中での作業の移り変わりでも選び直す**（2026-11-28〜。ct-redmine（sonnet）から Claude が自分で ct-review-2pass へ進み、レビューが sonnet のまま走ったため）: 個人設定 `~/.claude/settings.json` の PreToolUse(Skill) hook（`~/.local/share/dev-dashboard/model_switch.py hook`）が、メインの会話が入口のスキル（`MODEL_TABLE` の行。ct-review-2pass・ct-pr-review は pr-turn、ct-commit は commit 扱い）を呼んだときに `/api/model-switch/request` で判定する。切り替えるときは Skill を止め、枠が入力待ちになったら `model_switch_loop`（3秒ごと）が送る。会話が 15 万以上なら ct-handoff を保存させて `/compact` → `/model`・`/effort` → `/ct-handoff 続きから`、それ未満（または引き継ぎが保存されていない）なら `/model`・`/effort` → 止めたスキルを送り直す。切り替えないもの: 複合スキル（pr-turn・ct-finish・ct-ship-loop・ct-fix-loop）の途中の部品・同じスキルの続き・同じモデルと深さ・下げる切り替えで会話が 20 万未満・hub の枠でない・paused の間（待ちは残し、再開後に送る）・ダッシュボードに届かないとき（作業は止めない）。20 分で終わらなければ取りやめて tmux に知らせる。状態は `model_switch/<ペイン番号>.json`、結果は `model_switch.log`
+    - **スキル名の無い指示は分類してログに残すだけ**（2026-11-28〜。精度を見てから切り替えに使う）: `na_to.py` で `/` で始まらない指示を送った後、裏で `model_switch.py classify` を起動し、語句のルール（決まらなければ Haiku。`claude -p --setting-sources ""`・約 8k トークン）で「新しい作業か・どの種類か」を判定し、切り替えるならどうなるかを `model_switch.log` に残す
+    - サブエージェントは個人設定の env `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` で、定義に `model:` が無いもの（ct-verify-team・ct-browser-runner・general-purpose）を Sonnet にしている（2026-11-28〜。それまでは親のモデルを引き継ぎ、opus・high のレビューで作業者まで全部 Opus になっていた）
   - `/na-next`・`/na-go` の決まった引数の後ろに書いた文（例: `/na-next 15018 1 15026と内容が被ってるので先に確認して`）は「補足（hub から）: …」として依頼文の末尾に付けて送る。2つ目のチケット番号から後ろも補足になる
   - スキルの返答の最後が「？」のほか「〜か。」（進めますか。など）で終わったら質問とみなし、次へ進めずに確認待ち（質問）として知らせる
   - **レビューのチケット**: `/na-next` で開始したチケットに自分の PR が無く、他の人のオープンな PR（タイトルに #番号）があれば、GitHub でレビュアーに指定されていなくてもレビューとみなす。レビューのチケット（レビュアー指定も含む）は **ct-redmine → ct-pr-turn** の順（ct-redmine が済んでいれば ct-pr-turn から）。ct-redmine が終わったら autopilot が ct-pr-turn を1回だけ頼み、設計の流れ（analyze→…）は頼まない（autopilot.json の `mode: review`・`review.urls`）。枠で ct-pr-turn を手で始めた場合と、ct-pr-turn の中で動いた ct-sweep なども、流れの自動の依頼をしない
@@ -117,6 +120,7 @@
   - スキル本体 `hub/skills/na-next`・`na-slot`（hub の `.claude/skills/` からリンク。`.git/info/exclude` 済み）。API は `POST /api/watch/next {ticket, slot, sweep, scope, dry}`
 - 開発用サーバー（Docker）の順番待ち（E。2026-11-25〜）
   - メモリの都合で、ローカルの api・app・sqs は**同時に2環境まで**（2026-11-27 1→2。それまでは1環境だけ）。**テスト・ブラウザでの確認・ローカルの DB/Redis を見る作業の直前に、各環境の Claude が `python3 ~/.local/share/ticket-v2/hub/bin/hub_docker.py wait <番号>`**（run_in_background。終了コード 0 = 使ってよい・3 = まだ待ち→もう一度・1 = 失敗）、終わったら `release <番号>`。コードを書く・読む作業は待たない（実装は同時に複数進めてよいので、/na-go の1件ずつの制限は外した）
+  - wait の既定の待ち時間は 3600 秒（2026-11-28 540→3600。待っている間も 10 秒ごとに順番待ちの印を更新するので外れない。540 秒ごとに Claude が起こされて呼び直すたびに会話全体を読み直していた。呼び出した会話が終わって置き去りになった wait は順番から抜けて終わる）
   - wait は順番が来たら、他の環境のサーバーを `~/bin/local-server down` し、自分の環境を `up` する（環境2も対象。2026-11-25 決定）。release ではサーバーを止めない（次の人の wait が切り替える）
   - 順番は /na-order の順（固定したものが先）、固定していないものは来た順。同じチケットの wait は使用中ならすぐ返る。5分呼び直さない待ちは外す。環境は実行したフォルダから判定（hub では使えない。`--env envN` で指定可）
   - 譲る: 使用中のチケットの枠が 15 分止まって（質問・入力待ち・枠が無い）いるか、**45 分 `wait` を呼んでいない（処理中でも。サーバーを使う直前に毎回 wait を呼ぶ決まりなので、使っていない見込み）**とき、待っている人がいれば、ダッシュボードの常駐ループが使用中を外し、tmux と Slack DM と使用中だった枠（`na_to.py --busy`。処理中でも途中で読む）に知らせる（2026-11-26 30分→15分・45分を追加。#14747 が処理中のまま1時間半返さず #15047 が待ち続けた）（記録は docker.json の log。`hub_docker.py status` に直近3件）

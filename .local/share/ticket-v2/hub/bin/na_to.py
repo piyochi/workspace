@@ -152,9 +152,29 @@ def send(args_text, busy_ok=False):
         for _ in range(8):
             time.sleep(0.5)
             if not hs.parse_claude(hs.capture(p["id"]))["pending"]:
+                classify_later(slot, p["id"], text)
                 return (f"✅ 送信しました{'（処理中の枠へ。今の処理の途中で読まれます）' if busy else ''}: {label} ← {hs.clip_tail(text, 60)}"
                         + (f"・{titled}" if titled else ""))
     raise Refuse(f"{label} に貼り付けましたが、入力欄に残ったままです。その枠の画面を確認してください")
+
+
+MODEL_SWITCH = os.path.expanduser("~/.local/share/dev-dashboard/model_switch.py")
+
+
+def classify_later(slot, pane, text):
+    """スキル名の無い指示（/ で始まらない）を、どの作業か・モデルを切り替えるべきかで分類してログに残す（切り替えはしない）。
+    裏で起動して送信は待たない。結果は ~/.local/share/ticket-v2/hub/model_switch.log（2026-11-28 ユーザー「最初はログだけ」）"""
+    if text.lstrip().startswith("/") or not os.path.exists(MODEL_SWITCH):
+        return
+    try:
+        import tempfile
+        fd, path = tempfile.mkstemp(prefix="na_to_classify_", suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        subprocess.Popen([sys.executable, MODEL_SWITCH, "classify", str(slot), pane, path], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
 
 
 def hook_main():

@@ -12,6 +12,7 @@
 2台目を起動するとき・重い処理を始めるときは、Mac のメモリの圧迫レベルが危険（4）なら始めずに待つ（ブレーキ）。
 
   python3 hub_docker.py wait <番号> [--env envN] [--timeout 秒]  … 順番が来るまで待ち、来たら使用中でない環境のサーバーを止めて自分の環境を起動する
+                                                                     （Bash の run_in_background で動かす前提。既定の --timeout は 3600 秒）
                                                                      終了コード 0 = 使ってよい / 3 = まだ順番待ち（もう一度 wait）/ 1 = 失敗
   python3 hub_docker.py heavy start <番号> [--what rspec] [--timeout 秒] … 重い処理を始める（使用中であること。もう片方の重い処理・メモリの危険を待つ）
                                                                      終了コード 0 = 始めてよい / 3 = まだ待ち（もう一度）/ 1 = 失敗（使用中でない等）
@@ -23,7 +24,8 @@
 - 同じチケットがもう一度 wait しても、使用中ならそのまま使える（テストの前に毎回 wait してよい）
 - 使用中のチケットの枠が 15 分止まって（質問・入力待ち）いるか、45 分 wait を呼んでいない（処理中でも）とき、待っている人がいれば、
   開発ダッシュボードの常駐ループが次の人に譲り、tmux と Slack DM と使用中だった枠に知らせる（譲られた側は次にサーバーを使う前に wait し直す）
-- 待ちをやめた（wait を5分呼び直さない）待ちは順番から外す
+- 待ちをやめた（wait を5分呼び直さない）待ちは順番から外す。wait は待っている間 10 秒ごとに順番待ちの印を更新するので、長く待っても外れない。
+  呼び出した Claude の会話が終わって wait が置き去りになったら（親のプロセスが居なくなったら）、順番から抜けて終わる
 - 環境は今いるフォルダ（~/www/ticket_v2 = env1・_second = env2・_third = env3・_fourth = env4・_fifth = env5・_sixth = env6）から判定する
 """
 import fcntl
@@ -216,7 +218,7 @@ def cmd_wait(ticket, env, timeout, slot=None):
     if not env:
         print("⛔ 環境が分かりません（~/www/ticket_v2* の中で実行するか --env envN を付けてください）")
         return 1
-    start, last = time.time(), ""
+    start, last, ppid = time.time(), "", os.getppid()
     while True:
         ok, msg, others = try_acquire(ticket, env, slot)
         if ok:
@@ -231,6 +233,11 @@ def cmd_wait(ticket, env, timeout, slot=None):
         if msg != last:
             print(f"⏳ #{ticket} {env}: {msg}", flush=True)
             last = msg
+        if os.getppid() != ppid:  # 呼び出した側（Claude の Bash）が居なくなった。置き去りの wait が順番を取らないよう抜ける
+            with Locked() as d:
+                d["queue"] = [q for q in d["queue"] if q["ticket"] != ticket]
+                log(d, "orphan_wait", ticket=ticket, env=env)
+            return 1
         if time.time() - start >= timeout:
             print(f"⏳ まだ順番待ちです（{msg}）。もう一度 hub_docker.py wait {ticket} を実行してください（5分呼び直さないと順番から外れます）")
             return 3
@@ -381,13 +388,15 @@ def main(argv):
             print("⛔ 書き方: hub_docker.py heavy start|end <チケット番号> [--what rspec]")
             return 1
         sub, rest = rest[0], rest[1:]
-    env, timeout, slot, what, args = "", 540, None, "", []
+    # wait は裏で動かすので長く待つ（2026-11-28 540→3600。540 秒ごとに Claude が起こされ wait を呼び直すたびに会話全体を読み直していた:
+    # 11/27 の自動並列レビューで 45 回・288 呼び出し）。heavy start は前景で呼ばれるので 540 のまま
+    env, timeout, slot, what, args = "", (3600 if cmd == "wait" else 540), None, "", []
     it = iter(rest)
     for a in it:
         if a == "--env":
             env = next(it, "")
         elif a == "--timeout":
-            timeout = int(next(it, "540"))
+            timeout = int(next(it, str(timeout)))
         elif a == "--what":
             what = next(it, "")
         elif a == "--slot":

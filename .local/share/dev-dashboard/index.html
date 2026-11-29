@@ -328,6 +328,19 @@ pre { margin: 6px 0 0; padding: 8px; background: var(--bg); border-radius: 6px; 
 .link-more { margin-top: 6px; display: flex; align-items: center; gap: 8px; }
 .link-more .label { color: var(--muted); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-more button { flex: none; white-space: nowrap; }  /* ボタンの文字は折り返さない（幅が足りないときは右の説明を「…」で切る） */
+/* 仕様 Q&A 欄（問いだけを並べ、押すと答え・根拠を開く） */
+.qa-unsure { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.qa-list { max-height: 60vh; overflow: auto; }
+.qa-item { border-bottom: 1px solid var(--line); padding: 4px 0; }
+.qa-item > summary { cursor: pointer; list-style: none; line-height: 1.5; }
+.qa-item > summary::-webkit-details-marker { display: none; }
+.qa-item > summary::before { content: "▸ "; color: var(--muted); }
+.qa-item[open] > summary::before { content: "▾ "; }
+.qa-tag { display: inline-block; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 4px; }
+.qa-tag.unsure { color: #b8860b; border-color: #b8860b; }
+.qa-body { margin: 4px 0 4px 16px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.qa-body .qa-a { font-size: 13px; }
+.qa-body mark { background: rgba(255, 200, 0, .35); color: inherit; }
 .links-modal-filter { padding: 8px 12px; margin: 0; border-bottom: 1px solid var(--line); }
 .links-modal-body { flex: 1; overflow: auto; padding: 4px 12px 12px; }
 .rm-row { padding: 5px 0; border-top: 1px solid var(--line); font-size: 12px; }
@@ -579,6 +592,15 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
     <div class="link-more"><button id="redmine-more">もっと見る</button><button id="redmine-reload">取り直す</button><button id="send-open" title="チケット番号を選んで、tmux の枠の Claude / Codex に /ct-redmine などを送る">tmux に送る</button> <span class="label" id="redmine-meta"></span></div>
   </details>
 
+  <details class="sec" data-key="specqa" open>
+    <summary><h2>仕様 Q&amp;A</h2> <span class="label" id="qa-meta"></span></summary>
+    <div class="link-filter"><select id="qa-cat" title="大分類で絞る"></select>
+      <label class="qa-unsure" title="未実装・不明・推定の答え（根拠にしない）も出す"><input type="checkbox" id="qa-unsure"> 要確認も</label></div>
+    <div class="link-filter"><input type="search" id="qa-q" placeholder="問い・答え・根拠を検索（スペース区切りで AND。例: 抽選 決済）" autocomplete="off" title="Esc で消す"></div>
+    <div id="qa-list" class="qa-list"></div>
+    <div class="link-more"><button id="qa-more">もっと見る</button> <span class="label" id="qa-count"></span></div>
+  </details>
+
   <details class="sec" data-key="cmds" open>
     <summary><h2>コマンド</h2></summary>
     <div class="link-filter"><select id="cmd-cat" title="カテゴリで絞る"></select><select id="cmd-where" title="置き場所で絞る（ホーム = ~/.claude/skills・プロジェクト = 各環境の .claude/skills）"></select></div>
@@ -592,6 +614,7 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
     <div id="links"></div>
     <div class="link-more"><button id="link-more">もっと見る</button><button id="link-reload">取り直す</button> <span class="label" id="link-count"></span></div>
   </details>
+
 </main>
 
 <div class="modal" id="rm-modal" role="dialog" aria-modal="true">
@@ -2675,6 +2698,48 @@ loadRedmine();
 setInterval(loadRedmine, 60000);
 loadLinks();
 setInterval(loadLinks, 30000);
+
+// ---- 仕様 Q&A（/api/spec_qa。問いだけ並べ、押すと答えを開く） ----
+let qaShown = 20, qaTimer = null;
+function qaMark(text, words) {
+  let h = esc(text);
+  for (const w of words) {
+    if (!w) continue;
+    const re = new RegExp(esc(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+    h = h.replace(re, (m) => `<mark>${m}</mark>`);
+  }
+  return h;
+}
+async function loadQa() {
+  const cat = $("qa-cat").value, q = $("qa-q").value.trim(), unsure = $("qa-unsure").checked ? 1 : 0;
+  const words = q.split(/\s+/).filter(Boolean);
+  try {
+    const p = new URLSearchParams({ cat, q, unsure, limit: qaShown });
+    const d = await (await fetch(`/api/spec_qa?${p}`)).json();
+    if (d.error) { $("qa-list").textContent = d.error; return; }
+    const opts = [`<option value="">すべての大分類</option>`].concat(d.cats.map(([c, n]) => `<option value="${esc(c)}" ${c === cat ? "selected" : ""}>${esc(c)}（${n}）</option>`));
+    if (cat && !d.cats.some(([c]) => c === cat)) opts.push(`<option value="${esc(cat)}" selected>${esc(cat)}（0）</option>`);
+    $("qa-cat").innerHTML = opts.join("");
+    $("qa-list").innerHTML = d.items.map((v) => {
+      const body = v.body.map((l) => {
+        const m = l.match(/^- A: (.*)$/);
+        return m ? `<div class="qa-a"><b>A:</b> ${qaMark(m[1], words)}</div>` : `<div>${qaMark(l.replace(/^- /, ""), words)}</div>`;
+      }).join("");
+      const tags = `<span class="qa-tag${v.unsure ? " unsure" : ""}">${v.unsure ? "要確認・" : ""}${esc(v.cat)}</span>` + (v.section ? `<span class="qa-tag">${esc(v.section)}</span>` : "");
+      return `<details class="qa-item"><summary>${tags}${qaMark(v.q, words)}</summary><div class="qa-body">${body}</div></details>`;
+    }).join("") || `<div class="label">該当なし</div>`;
+    $("qa-count").textContent = `${Math.min(qaShown, d.total)} / ${d.total} 件`;
+    $("qa-meta").textContent = `全 ${d.all} 件`;
+    $("qa-more").style.display = d.total > qaShown ? "" : "none";
+  } catch (e) { /* 接続エラーは refresh() 側で表示する */ }
+}
+function reloadQa() { qaShown = 20; $("qa-list").scrollTop = 0; loadQa(); }
+$("qa-q").oninput = () => { clearTimeout(qaTimer); qaTimer = setTimeout(reloadQa, 300); };
+$("qa-q").onkeydown = (e) => { if (e.key === "Escape") { $("qa-q").value = ""; reloadQa(); } };
+$("qa-cat").onchange = reloadQa;
+$("qa-unsure").onchange = reloadQa;
+$("qa-more").onclick = () => { qaShown += 50; loadQa(); };
+loadQa();
 // ---- コマンド一覧: スキル（ct- など）と Claude Code の組み込みコマンド。カテゴリ・フリーワードで絞る ----
 let cmdData = null;
 async function loadCmds() {
