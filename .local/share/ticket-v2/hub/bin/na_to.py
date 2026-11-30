@@ -65,15 +65,17 @@ TMUX_TITLE = os.path.expanduser("~/bin/tmux-title")
 # 送る前に枠のタイトルを「#番号: 件名」にするスキル（ct-tmux-title と同じ ~/bin/tmux-title を hub が直接実行する。枠の Claude には頼まない）
 # ct-pr-turn は ct-redmine を経ないで送ることがあり、タイトルが前のチケットのまま変わらなかった（2026-11-26 ユーザー指定）
 # 枠を別のチケットに使い回すと ct-architect 等から始まるので、番号で始まる /ct-… は全部対象（2026-11-26 [5] #14921 でタイトルが #15012 のまま）
-TITLE_SKILLS = re.compile(r"^/ct-[\w-]+\s+#?(1\d{4})\b|^/ct-pr-turn\b.*?#(1\d{4})\b", re.DOTALL)
+# /ct-handoff 続きから 番号 は番号の前に語が入るので別に拾う（/clear の後にこれだけ送って別チケットへ引き継ぐと、前のチケットのタイトルが残った。2026-11-30 [1] #14341→#15020）
+TITLE_SKILLS = re.compile(r"^/ct-[\w-]+\s+#?(1\d{4})\b|^/ct-pr-turn\b.*?#(1\d{4})\b"
+                          r"|^/ct-handoff\s+(?:続きから|復帰|restore)\s+#?(1\d{4})\b", re.DOTALL)
 
 
 def title_before(pane, text):
-    """text が /ct-redmine 番号・/ct-pr-turn … #番号 なら、送る前にその枠のタイトルを付ける。付けた結果の文（対象外なら ""）。"""
+    """text が /ct-redmine 番号・/ct-pr-turn … #番号・/ct-handoff 続きから 番号 なら、送る前にその枠のタイトルを付ける。付けた結果の文（対象外なら ""）。"""
     m = TITLE_SKILLS.match(text.strip())
     if not m or DRY_RUN:
         return ""
-    n = m.group(1) or m.group(2)
+    n = m.group(1) or m.group(2) or m.group(3)
     try:
         r = subprocess.run([TMUX_TITLE, "--pane", pane, "ticket", n], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as e:
