@@ -252,20 +252,27 @@ def compact_text(d, limit=None, pris=None):
 
 
 def order_cmd(args):
-    """/na-order: 引数なし=表示・番号を並べる=その順で置き換え・「番号 順位」=その位置に入れる・+番号=末尾に足す・-番号=外す・clear=全部外す。"""
+    """/na-order: 引数なし=表示・番号を並べる=末尾に足す（既にあるものは位置を変えない）・「番号 順位」=その位置に入れる（既にあれば動かす）・
+    +番号=末尾に足す・-番号=外す・reset（clear）=全部外す・reset 番号…=全部外してこの順で置き換え。
+    （2026-12-02 ユーザー「基本的に追加にして欲しい。全リセットは別にして欲しい」で、番号を並べたときの動きを置き換え→追加に変えた）"""
     order = load_order()
     d = None
+    replace = False
+    if args[:1] in (["reset"], ["clear"]):
+        replace, args = True, args[1:]
+        if not args:
+            save_order([])
     if not args:
         pass
-    elif args == ["clear"]:
-        save_order([])
     else:
         toks = list(args)
         bad = [a for a in toks if not re.fullmatch(r"[+-]?\d{1,6}", a)]
         if bad:
             return f"⛔ 分からない引数: {' '.join(bad)}（番号を並べる・番号 順位・+番号・-番号・clear）"
         plain = [a for a in toks if a.isdigit()]
-        if len(toks) == 2 and all(a.isdigit() for a in toks) and len(toks[1]) <= 3:
+        if replace and not (plain and len(plain) == len(toks)):
+            return "⛔ reset の後ろには番号だけを並べます（reset 14921 14926）"
+        if not replace and len(toks) == 2 and all(a.isdigit() for a in toks) and len(toks[1]) <= 3:
             n, pos = int(toks[0]), int(toks[1])  # 「番号 順位」: その位置に入れる（1始まり）
             adds = [n]
             order = [x for x in order if x != n]
@@ -274,7 +281,7 @@ def order_cmd(args):
             if any(len(a) < 4 for a in plain):
                 return "⛔ チケット番号は4〜6桁です（順位を指定するときは「番号 順位」の2つだけ）"
             adds = list(dict.fromkeys(int(a) for a in plain))
-            order = adds
+            order = adds if replace else order + [n for n in adds if n not in order]
         else:
             adds = []
             for a in toks:
@@ -297,7 +304,7 @@ def order_cmd(args):
     known = known_issues(d)
     order = load_order()
     if not order:
-        return "固定の順: なし（/na-order 14926 14921 で、この順で /na-redmine の先頭に固定）"
+        return "固定の順: なし（/na-order 14926 14921 で、この順で /na-redmine の先頭に固定に足す）"
     lines = [f"固定の順（{len(order)}件。/na-redmine の先頭にこの順で出る）"]
     for k, n in enumerate(order, 1):
         i = known.get(n) or fetch_issue(n)

@@ -1,7 +1,7 @@
 ---
 name: na-order
 description: /na-redmine の先頭に固定するチケットの順（緊急の割り込みなど）を hub だけで持つ。表示・変更は hub の UserPromptSubmit hook が行う
-argument-hint: "[番号 番号…（この順で置き換え）|番号 順位|+番号|-番号|clear]（引数なしで表示）"
+argument-hint: "[番号 番号…（末尾に追加）|番号 順位|-番号|reset（全部外す）|reset 番号…（置き換え）]（引数なしで表示）"
 disable-model-invocation: true
 ---
 

@@ -212,7 +212,9 @@ mark.mv-hit { background: color-mix(in srgb, #facc15 55%, transparent); color: i
 button.wt-del { flex: none; font-size: 10px; padding: 0 5px; line-height: 16px; }
 /* 監視・メモ・Redmine 欄の行き来（同じチケットの別の欄へ移動） */
 button.nav-to { flex: none; font-size: 10px; padding: 0 5px; line-height: 16px; color: var(--muted); white-space: nowrap; }
-button.nav-to[hidden] { display: none; }  /* タイトルの行は Redmine 欄と同じく1行（長い件名は「…」） */
+button.nav-to[hidden], button.wt-addbtn[hidden] { display: none; }
+button.wt-addbtn { flex: none; font-size: 10px; padding: 0 5px; line-height: 16px; color: var(--muted); white-space: nowrap; }
+.fc-pop .fc-pop-btns button.wt-addbtn { font-size: 11px; }  /* タイトルの行は Redmine 欄と同じく1行（長い件名は「…」） */
 .wt-pri.hi { color: var(--bad); font-weight: 700; }
 .wt-state { border-radius: 9px; padding: 0 7px; line-height: 17px; border: 1px solid var(--line); white-space: nowrap; }
 .wt-state.busy { border-color: #f97316; color: #ea580c; }
@@ -228,6 +230,23 @@ button.nav-to[hidden] { display: none; }  /* タイトルの行は Redmine 欄�
 .wt-extra { color: var(--muted); font-size: 11px; margin-left: 4px; }
 .wt-extra.rv { color: var(--bad); font-weight: 700; }
 .wt-empty { color: var(--muted); font-size: 12px; }
+/* 監視の欄の追加（/na-order 番号 [順位] と同じ）。入力中に Redmine 欄の分から候補を出す */
+.wt-add { position: relative; margin-bottom: 6px; }
+.wt-add-row { display: flex; gap: 6px; }
+.wt-add-row button { flex: none; font-size: 12px; }
+.wt-add input { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); }
+.wt-add input:focus { outline: none; border-color: var(--accent); }
+.wt-sug { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 2px); background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+          box-shadow: 0 6px 18px rgb(0 0 0 / .15); max-height: 260px; overflow: auto; font-size: 12px; }
+.wt-sug-item { display: flex; gap: 6px; align-items: baseline; padding: 4px 8px; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.wt-sug-item.sel, .wt-sug-item:hover { background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.wt-sug-item b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.wt-sug-item .st { color: var(--muted); }
+.wt-sug-item .sj { overflow: hidden; text-overflow: ellipsis; }
+.wt-sug-none { padding: 4px 8px; color: var(--muted); }
+.wt-add-msg { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.wt-add-msg:empty { display: none; }
+.wt-add-msg.err { color: var(--bad); }
 .sec { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; }
 .sec > summary { list-style: none; cursor: pointer; user-select: none; display: flex; align-items: center; gap: 6px; }
 .sec > summary::-webkit-details-marker { display: none; }
@@ -566,6 +585,8 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
 
   <details class="sec" data-key="watch" open>
     <summary><h2>監視（/na-order）</h2> <span class="label" id="watch-meta"></span></summary>
+    <div class="wt-add"><div class="wt-add-row"><input id="wt-add-q" type="search" autocomplete="off" spellcheck="false" placeholder="監視に追加（#番号・件名で候補。空白で複数。「#12345 1」で1番目に）"><button type="button" id="wt-add-go" title="入力欄の番号を監視に足す（/na-order 番号 [順位] と同じ）">追加</button></div>
+      <div id="wt-add-sug" class="wt-sug" hidden></div><div id="wt-add-msg" class="wt-add-msg"></div></div>
     <div id="watch"></div>
   </details>
 
@@ -1019,6 +1040,7 @@ const fcPopBtnsHtml = (id, subject, url, tail = "") => `<span class="fc-pop-btns
   + `<button type="button" class="rm-copy fc-pop-re" data-copy="${esc(`#${id}: ${subject}`)}" data-url="${esc(url)}" title="「#番号: タイトル」をリンク付きでコピー">⧉</button>`
   + `<button type="button" class="rm-send fc-pop-re" data-ticket="${esc(id)}" title="この番号を tmux の枠に送る（/ct-redmine など）">▶</button>`
   + memoBtnHtml({ id, subject })  // ✎ メモに見出しを足す（もうあれば「済」で、押すとメモのその見出しへ移動）
+  + (fcPopSelf === "watch" ? "" : watchAddBtnHtml(id))  // ＋監視（監視に入っていなければ）
   + navBtnsHtml(id, fcPopSelf) + tail + `</span>`;
 // チップに乗せたら吹き出しを出す。吹き出しの上にマウスを移しても消さない（中のリンクを押せるように）
 let fcPopTimer = 0, fcPopFor = null;
@@ -1201,7 +1223,19 @@ const navBtnsHtml = (id, self) => ["watch", "redmine"].filter((k) => k !== self)
 const navHas = (k, id) => k === "watch" ? watchHas(id) : k === "redmine" ? rmHas(id) : !!(window.__memoHas && window.__memoHas(String(id)));
 function syncNavBtns() {
   document.querySelectorAll("button.nav-to").forEach((b) => { b.hidden = !navHas(b.dataset.to, b.dataset.n); });
+  document.querySelectorAll("button.wt-addbtn").forEach((b) => { b.hidden = watchIn(b.dataset.n); });
 }
+// ＋監視: チケットの吹き出し（Redmine 欄・メモの見出し・ヘッダーの対応中から出るもの）から監視に足す。一覧の行には置かない（2026-12-02 ユーザー「詳細画面だけでいい」）（/na-order 番号 と同じ。末尾に足す）。
+// 監視に入っているもの（判定待ちで一覧にまだ出ていない分も）は隠す
+const watchIn = (id) => !!watchData && [...(watchData.order || []), ...(watchData.items || []).map((i) => i.id)].map(String).includes(String(id));
+const watchAddBtnHtml = (id) => `<button type="button" class="wt-addbtn nav-to-like" data-n="${esc(id)}" title="監視に足す（hub の /na-order ${esc(id)} と同じ。末尾に入る）"${watchIn(id) ? " hidden" : ""}>＋監視</button>`;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button.wt-addbtn"); if (!b) return;
+  e.stopPropagation();
+  if (!confirm(`#${b.dataset.n} を監視に足しますか？（hub の /na-order ${b.dataset.n} と同じ。末尾に入ります）`)) return;
+  b.disabled = true;
+  window.__watchAdd(b.dataset.n, null).then((ok) => { b.disabled = false; if (ok) b.hidden = true; });
+});
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button.nav-to"); if (!b) return;
   const n = b.dataset.n, ok = b.dataset.to === "watch" ? jumpWatch(n) : b.dataset.to === "redmine" ? jumpRedmine(n) : !!(window.__memoJump && window.__memoJump(n));
@@ -1286,6 +1320,126 @@ document.addEventListener("click", async (e) => {
   if (d.error) { b.disabled = false; alert(d.error); return; }
   watchData = { ...watchData, ...d }; renderWatch();
 });
+// ---- 監視に追加（/na-order 番号 [順位] と同じ。/api/watch/add）。候補は Redmine 欄の分（担当・今日・メモで見たチケット）から ----
+(() => {
+  const q = $("wt-add-q"), sug = $("wt-add-sug"), msg = $("wt-add-msg");
+  let list = [], sel = -1;
+  const watched = () => new Set([...((watchData && watchData.order) || []), ...((watchData && watchData.items) || []).map((i) => i.id)].map(String));
+  const pool = () => {
+    const seen = new Set(), out = [];
+    [...((rmData && rmData.issues) || []), ...((rmData && rmData.today_extra) || []), ...((rmData && rmData.memo_extra) || [])].forEach((i) => {
+      if (i && i.id && !seen.has(String(i.id))) { seen.add(String(i.id)); out.push(i); }
+    });
+    return out;
+  };
+  // 入力を空白で区切って読む（2026-12-02 ユーザー「#12345 1 #12346 2 みたいに複数」）。
+  //   「#12345」「12345」= チケット番号（「#」付きなら打ちかけの「#12」も番号の頭）・番号の直後の 1〜3 桁（# なし）= その番号の順位・ほか = 件名の語（候補を探すだけ）
+  //   候補は最後の語（打っている途中のもの。末尾が空白なら出さない）で探す
+  const norm = (v) => v.replace(/＃/g, "#").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[　]/g, " ");
+  const parse = (v) => {
+    v = norm(v);
+    const toks = v.trim() ? v.trim().split(/\s+/) : [], entries = [], words = [];
+    toks.forEach((t, k) => {
+      const last = entries[entries.length - 1];
+      if (/^\d{1,3}$/.test(t) && last && last.pos === null && last.tok === k - 1) { last.pos = Number(t); return; }
+      const m = /^#(\d{1,6})$/.exec(t) || (k === 0 || !/^\d{1,3}$/.test(t) ? /^(\d{1,6})$/.exec(t) : null);
+      if (m) entries.push({ num: m[1], pos: null, tok: k });
+      else words.push(t);
+    });
+    // 打っている途中の語（候補を探す対象）。順位の数字のときは探さない
+    const cur = /\s$/.test(v) || !toks.length ? null : toks[toks.length - 1];
+    const curEntry = cur && entries.find((e) => e.tok === toks.length - 1);
+    const curWord = cur && words.length && words[words.length - 1] === cur && !curEntry ? cur.toLowerCase() : null;
+    const ok = entries.length > 0 && !words.length && entries.every((e) => e.num.length >= 4);
+    return { toks, entries, words, cur, curEntry, curWord, ok };
+  };
+  const posLabel = (e) => e.pos ? `${e.pos} 番目` : "末尾";
+  const render = () => {
+    const p = parse(q.value);
+    if (!p.curEntry && !p.curWord) { list = []; sel = -1; if (p.ok) { sug.innerHTML = `<div class="wt-sug-none">Enter か「追加」で ${p.entries.map((e) => `#${esc(e.num)}（${posLabel(e)}）`).join("・")} を足します</div>`; sug.hidden = false; } else sug.hidden = true; return; }
+    const w = watched(), others = new Set(p.entries.filter((e) => e !== p.curEntry).map((e) => e.num));
+    list = pool().filter((i) => !w.has(String(i.id)) && !others.has(String(i.id)) && (p.curEntry ? String(i.id).startsWith(p.curEntry.num)
+      : `${i.id} ${i.subject || ""}`.toLowerCase().includes(p.curWord)));
+    if (p.curEntry) { const ex = list.findIndex((i) => String(i.id) === p.curEntry.num); if (ex > 0) list.unshift(...list.splice(ex, 1)); }  // 番号が完全一致するものを先頭に
+    list = list.slice(0, 8);
+    // 候補があるときは先頭を選んだ状態にする（Enter で入力欄に置く。足すのは番号ちょうどになってから）
+    if (sel >= list.length || sel < 0) sel = list.length ? 0 : -1;
+    const n = p.curEntry && p.curEntry.num;
+    const exact = n && list.some((i) => String(i.id) === n);
+    const tail = p.ok && (exact || (n && n.length >= 4 && !list.length))
+      ? `<div class="wt-sug-none">Enter か「追加」で ${p.entries.map((e) => `#${esc(e.num)}（${posLabel(e)}）`).join("・")} を足します${(() => { const known = new Set(pool().map((i) => String(i.id))), unk = p.entries.filter((e) => !known.has(e.num)).map((e) => `#${esc(e.num)}`);
+        return unk.length ? `（${unk.join("・")} は Redmine 欄に無い番号。存在を確かめてから足します）` : ""; })()}</div>`
+      : !list.length ? `<div class="wt-sug-none">${n && w.has(n) ? `#${esc(n)} は監視に入っています` : "候補なし（4〜6桁の番号ならそのまま足せます）"}</div>` : "";
+    sug.innerHTML = list.map((i, k) => `<div class="wt-sug-item${k === sel ? " sel" : ""}" data-k="${k}"><b>#${i.id}</b>${i.priority ? `<span class="rm-tag ${RM_PRI[i.priority] || ""}">${esc(i.priority)}</span>` : ""}<span class="st">${esc(i.status || "")}</span><span class="sj">${esc(i.subject || "")}</span></div>`).join("") + tail;
+    sug.hidden = false;
+  };
+  const post = async (n, pos) => {
+    try {
+      return await (await fetch("/api/watch/add", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" },
+        body: JSON.stringify({ ticket: n, ...(pos ? { pos } : {}) }) })).json();
+    } catch (e) { return { error: "Mac に接続できません" }; }
+  };
+  const done = (d) => {
+    if (watchData && d.order) watchData = { ...watchData, order: d.order };
+    syncNavBtns();
+    setTimeout(loadWatch, 1500); setTimeout(loadWatch, 21000);
+  };
+  // 入力欄の番号を左から順に足す（順位つきはその位置へ。後の番号の順位は、前の番号を足した後の並びで数える）。途中で失敗したら止め、残りを入力欄に戻す
+  const addAll = async (entries) => {
+    sug.hidden = true; q.disabled = true; $("wt-add-go").disabled = true;
+    msg.className = "wt-add-msg"; msg.textContent = `${entries.map((e) => `#${e.num}`).join("・")} を追加しています…`;
+    const okd = [];
+    let err = null, k = 0;
+    for (; k < entries.length; k++) {
+      const e = entries[k], d = await post(e.num, e.pos);
+      if (d.error) { err = `#${e.num}: ${d.error}`; break; }
+      okd.push(`#${e.num}（${posLabel(e)}）`); done(d);
+    }
+    q.disabled = false; $("wt-add-go").disabled = false;
+    q.value = entries.slice(k).map((e) => `#${e.num}${e.pos ? ` ${e.pos}` : ""}`).join(" "); sel = -1;
+    msg.className = `wt-add-msg${err ? " err" : ""}`;
+    msg.textContent = (okd.length ? `${okd.join("・")} を追加しました（監視の一覧には 20 秒以内に出ます）` : "") + (err ? `${okd.length ? "。" : ""}止まりました ${err}` : "");
+    if (err) q.focus();
+    else { const t = msg.textContent; setTimeout(() => { if (msg.textContent === t) msg.textContent = ""; }, 20000); }
+  };
+  // 吹き出しの「＋監視」から（確認は呼ぶ側）
+  window.__watchAdd = async (n, pos) => {
+    const d = await post(String(n), pos);
+    if (d.error) { alert(d.error); return false; }
+    done(d); return true;
+  };
+  // 候補を選ぶ（押す・Enter）と、打っている途中の語を「#番号 」に置き換えるだけ（続けて次の番号や順位を打てる）。
+  // 足すのは Enter（候補を選んでいないとき）か「追加」ボタン（2026-12-02 ユーザー「追加は自分の意思でやりたい」）
+  const fill = (i) => {
+    const v = norm(q.value).replace(/\s+$/, "");
+    q.value = v.replace(/\S+$/, `#${i.id}`) + " "; sel = -1; sug.hidden = true; msg.textContent = ""; q.focus();
+    render();
+  };
+  const submit = (fromButton) => {
+    const p = parse(q.value);
+    const pick = !fromButton && !sug.hidden && sel >= 0 ? list[sel] : null;
+    if (pick && !(p.curEntry && String(pick.id) === p.curEntry.num)) return fill(pick);
+    if (p.ok) return addAll(p.entries);
+    msg.className = "wt-add-msg err";
+    msg.textContent = p.words.length ? `番号ではない語があります（${p.words.join(" ")}）。候補から選んで番号にしてください` : "候補を ↑↓ で選ぶか、4〜6桁の番号を入れてください";
+  };
+  $("wt-add-go").addEventListener("click", () => submit(true));
+  q.addEventListener("focus", () => { if (!rmData) loadRedmine(); render(); });
+  q.addEventListener("input", () => { sel = -1; msg.textContent = ""; render(); });
+  q.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); if (!list.length) return;
+      sel = e.key === "ArrowDown" ? (sel + 1) % list.length : (sel <= 0 ? list.length - 1 : sel - 1); render();
+    } else if (e.key === "Enter") { e.preventDefault(); submit(false); }
+    else if (e.key === "Escape") { q.value = ""; sel = -1; sug.hidden = true; msg.textContent = ""; }
+  });
+  sug.addEventListener("mousedown", (e) => {  // blur より先に拾う
+    const it = e.target.closest(".wt-sug-item"); if (!it) return;
+    e.preventDefault(); fill(list[Number(it.dataset.k)]);
+  });
+  q.addEventListener("blur", () => setTimeout(() => { sug.hidden = true; }, 100));
+})();
 loadWatch();
 setInterval(loadWatch, 20000);
 refreshFocus();

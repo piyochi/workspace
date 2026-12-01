@@ -12,6 +12,7 @@
   GET  /api/redmine  … 自分担当の未完了チケット（5分キャッシュ、refresh=1 で取り直し）と、各チケットの枠・ブランチ・issue docs、
                        今日（朝 4:00 以降）の作業（today）と、今日作業した担当外・完了済みのチケット（today_extra）
   GET  /api/watch    … hub の監視（/na-order で固定したチケットの枠・段階・状態。refresh=1 でその場で判定、tickets=番号… で確かめる）
+  POST /api/watch/add … 監視に1件足す（{"ticket": 番号, "pos": 順位（任意）}。/na-order 番号 [順位] と同じ。order.json の末尾か順位の位置）
   POST /api/watch/remove … 監視から1件外す（{"ticket": 番号}。/na-order -番号 と同じ。order.json から消す）
   GET  /api/history  … 1 チケットを全期間で探す（Claude・Codex の記録全部と各環境の git のコミット）
   POST /api/link     … [n] の枠の連動先（@link_slot。「2,4」のように複数可）を付ける・外す
@@ -3429,6 +3430,20 @@ def watch_remove(n):
     return True
 
 
+def watch_add(n, pos=None):
+    """監視（固定の順）に1件足す。hub の /na-order 番号 [順位] と同じ処理（hub_redmine.py の order_cmd）を呼ぶ。
+    存在しない番号は order_cmd が ⛔ で止める。足した行は 20 秒後の判定で一覧に出る（watch_once は自動の依頼まで動かすので呼ばない）。"""
+    hr = os.path.join(HUB_STATE_DIR, "bin", "hub_redmine.py")
+    args = [sys.executable, "-I", hr, "--order", n] + ([str(pos)] if pos else [])
+    try:
+        out = subprocess.run(args, capture_output=True, text=True, timeout=60).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"⛔ 追加できませんでした: {e}"
+    with watch_lock:
+        watch_cache.update(order=watch_order())
+    return out
+
+
 def _watch_event(ticket, skill, ts):
     evs = watch_skills.setdefault(ticket, [])
     ev = {"skill": skill, "start": ts, "end": 0, "result": "running"}
@@ -5314,6 +5329,16 @@ class Handler(BaseHTTPRequestHandler):
             if not watch_remove(n):
                 return self.send_json({"error": f"#{n} は監視に入っていません"}, 404)
             return self.send_json({"ok": True, **{k: v for k, v in watch_cache.items() if not k.startswith("_")}})
+        if self.path == "/api/watch/add":  # 監視の欄の追加（/na-order 番号 [順位] と同じ）
+            n, pos = str(req.get("ticket") or ""), req.get("pos")
+            if not re.fullmatch(r"\d{4,6}", n):
+                return self.send_json({"error": "チケット番号は4〜6桁です"}, 400)
+            if pos is not None and not (isinstance(pos, int) and 1 <= pos <= 999):
+                return self.send_json({"error": "順位が不正です"}, 400)
+            out = watch_add(n, pos)
+            if out.startswith("⛔"):
+                return self.send_json({"error": out}, 400)
+            return self.send_json({"ok": True, "message": out, "order": watch_cache.get("order")})
         if self.path == "/api/watch/go":
             n, slot, pre = watch_target(req)
             if n is None:
