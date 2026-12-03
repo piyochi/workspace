@@ -156,8 +156,24 @@ def send(args_text, busy_ok=False):
             if not hs.parse_claude(hs.capture(p["id"]))["pending"]:
                 classify_later(slot, p["id"], text)
                 return (f"✅ 送信しました{'（処理中の枠へ。今の処理の途中で読まれます）' if busy else ''}: {label} ← {hs.clip_tail(text, 60)}"
-                        + (f"・{titled}" if titled else ""))
+                        + (f"・{titled}" if titled else "") + after_clear(slot, text))
     raise Refuse(f"{label} に貼り付けましたが、入力欄に残ったままです。その枠の画面を確認してください")
+
+
+ENV_RESET = os.path.join(os.path.dirname(os.path.abspath(__file__)), "env_reset.py")
+
+
+def after_clear(slot, text):
+    """/clear を送れたら、その環境の ticket_v2・ticket_v2_api を release に戻して pull --rebase し、workspace の push 漏れを確かめる。
+    結果は送信結果の文に足す（2026-12-03 ユーザー「クリアしたときってブランチもreleaseにしてgit pull --rebaseして欲しい。
+    そんときにticket_v2_projectにpush漏れがあったら教えて欲しい」）。未コミットがあるリポジトリは切り替えない（env_reset.py）"""
+    if text.strip() != "/clear":
+        return ""
+    try:
+        r = subprocess.run([sys.executable, "-B", ENV_RESET, str(slot)], capture_output=True, text=True, timeout=300)
+        return "\n" + (r.stdout.strip() or r.stderr.strip())
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"\n⚠️ release への切り替えを確かめられませんでした: {e}"
 
 
 MODEL_SWITCH = os.path.expanduser("~/.local/share/dev-dashboard/model_switch.py")

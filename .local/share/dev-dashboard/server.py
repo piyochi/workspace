@@ -3769,7 +3769,8 @@ def watch_loop():
 
 # ---- hub の自動の依頼（B 次のスキル・C 資料の後のコミット・F レビュー。2026-11-25〜） ----
 # /na-next で開始したチケット（autopilot.json に載ったもの）だけ、枠のスキルが終わったら次のスキルを自動で頼む。
-# ct-analyze・ct-architect・ct-planner の後は止めて確認を待つ（/na-next で次へ）。ct-issue-docs の後はコミットを1回頼んで止める
+# ct-analyze・ct-architect・ct-planner の後は止めて確認を待つ（/na-next で次へ）。ct-issue-docs の後は「相方の Codex の設計レビュー→反映→コミット」を1回頼んで止める
+# （2026-12-02 ユーザー「claudeで作ったもの（設計）はcodexにレビューして貰う」「hubの自動の流れも追加して」。段の名前は commit のまま）
 # （ct-ship-loop 以降は /na-go。D）。レビュー依頼・戻りは、固定（/na-order）したら ct-pr-turn を頼み、固定していなければ知らせだけ。
 # 送るのは hub の na_to.py（偶数枠・処理中・入力欄に文字がある枠・本番系の枠には送らない）。失敗は tmux と Slack DM で知らせる
 HUB_AUTO = os.path.join(HUB_STATE_DIR, "autopilot.json")
@@ -3889,8 +3890,11 @@ def auto_text(skill, n, item, plan=None, t=None):
     if skill == "ct-analyze":
         return f"/ct-analyze {n} {ANALYZE_NOTE}" + (f" {PROD_NOTE}" if (t or {}).get("prod") else "")
     if skill == "commit":
-        return (f"/ct-commit {n} ct-issue-docs で作った issue docs（docs/issues/active/{n}_*/）だけをコミットしてください。"
-                f"ブランチはこの環境の CLAUDE.local.md の決まり（設計だけをして別の環境で実装するなら design/{n}）に従ってください。push はしないでください。")
+        return (f"#{n} の ct-issue-docs で作った issue docs（docs/issues/active/{n}_*/。HTML モックを作っていればそれも）を、"
+                f"コミットの前に同じ環境の相方の Codex に /ct-link で独立レビューさせてください（`codex_send.py --new --kind deep`・読み取り専用・指摘だけ返させる）。"
+                f"返ってきた指摘は1件ずつ裏取りし、妥当なものを issue docs に反映してください。"
+                f"そのあと /ct-commit {n} で issue docs だけをコミットしてください（ブランチは workspace の決まりどおり release）。push はしないでください。"
+                f"最後に Codex の指摘一覧（採用・不採用と理由）とコミットのハッシュを報告して止まってください。")
     if skill == "pr-turn":
         urls = " ".join((item.get("review") or {}).get("urls") or [])
         return (f"/ct-pr-turn {urls} #{n}".replace("  ", " ") + " " + PR_TURN_NOTE)
@@ -3973,7 +3977,7 @@ def na_to_send(slot, text, busy=False):
     if not pane:
         return False, f"{TMUX_SESSION} に送り先以外の枠がありません"
     try:
-        r = subprocess.run([sys.executable, NA_TO, str(slot), text] + (["--busy"] if busy else []), capture_output=True, text=True, timeout=60,
+        r = subprocess.run([sys.executable, NA_TO, str(slot), text] + (["--busy"] if busy else []), capture_output=True, text=True, timeout=(360 if text.strip() == "/clear" else 60),  # /clear は env_reset.py（release へ戻して pull）の分を待つ
                            env={**os.environ, "TMUX_PANE": pane})
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, f"送信の処理が失敗: {e}"
@@ -4009,7 +4013,8 @@ MODEL_TABLE = {
     "ct-scope": ("sonnet", "medium"),
     "ct-planner": ("opus", "high"),
     "ct-issue-docs": ("opus", "medium"),      # Codex がそのまま実装する手順書なので opus（2026-11-25 ユーザー指定）
-    "commit": ("sonnet", "low"),
+    "commit": ("opus", "medium"),             # ct-issue-docs の後の自動の段: Codex の設計レビューの検証・反映を含む（2026-12-02）
+    "ct-commit": ("sonnet", "low"),           # 枠の中で単独で /ct-commit を呼んだとき（model_switch）
     "ct-ship-loop": ("opus", "medium"),
     "ct-finish": ("opus", "medium"),
     "ct-fix-loop": ("opus", "high"),          # 施策のレビュー・テスト設計・日本語化を Claude が行う（2026-11-26）
@@ -4209,7 +4214,7 @@ def switch_model(slot, model, effort):
 # model_switch_loop が /compact（会話が大きいときだけ）→ /model → /effort → 送り直し（圧縮したときは /ct-handoff 続きから）を送る
 MS_DIR = os.path.join(HUB_STATE_DIR, "model_switch")  # 切り替え待ち（ペインごとに1つ）
 MS_LOG = os.path.join(HUB_STATE_DIR, "model_switch.log")
-MS_ALIAS = {"ct-pr-turn": "pr-turn", "ct-review-2pass": "pr-turn", "ct-pr-review": "pr-turn", "ct-commit": "commit"}
+MS_ALIAS = {"ct-pr-turn": "pr-turn", "ct-review-2pass": "pr-turn", "ct-pr-review": "pr-turn"}
 MS_COMPOSITE = {"pr-turn", "ct-finish", "ct-ship-loop", "ct-fix-loop"}  # 途中で部品のスキル（ct-sweep・ct-verify 等）を呼ぶもの
 MS_COMPACT_AT = 150_000  # これ以上の会話は圧縮してから切り替える（圧縮後は 12〜13 万から再開するので、これ未満では得が小さい）
 MS_DOWN_MIN = 200_000    # 下げる切り替えは、会話がこれ以上（どうせ圧縮した方が得）のときだけ。小さい作業のために下げると切り替えの分だけ損

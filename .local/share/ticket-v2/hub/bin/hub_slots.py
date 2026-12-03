@@ -34,7 +34,7 @@ NEXT_STOP = {
     "ct-sweep": "終わると hub が ct-planner を頼む",
     "ct-scope": "終わると hub が ct-planner を頼む",
     "ct-planner": "終わったら止まる（計画を見て /na-next 番号 で ct-issue-docs）",
-    "ct-issue-docs": "終わると hub が issue docs のコミットを頼み、止まる（実装は /na-go 番号）",
+    "ct-issue-docs": "終わると hub が相方 Codex の設計レビュー→反映→issue docs のコミットを頼み、止まる（実装は /na-go 番号）",
     "ct-ship-loop": "全フェーズの後 hub が ct-finish を頼み、push の確認で止まる",
     "ct-finish": "push の確認で止まる",
     "ct-fix-loop": "F5（施策の結果の確認）と push の確認で止まる",
