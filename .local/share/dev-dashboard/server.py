@@ -182,22 +182,40 @@ def memo_write(text, base):
         return new, 200
 
 
-server_status_last = {"at": 0, "data": None}  # 最後に取れた状態（取得に失敗したときに代わりに出す）
+server_status_last = {"at": 0, "data": None, "error": None, "tried": 0}  # 裏で取った最新の状態
+
+
+def server_status_refresh():
+    """local-server status を 1 回取って server_status_last に入れる。Mac が重いと 30 秒を超えるので、待つのは 120 秒まで。"""
+    server_status_last["tried"] = time.time()
+    try:
+        out = subprocess.run([LOCAL_SERVER, "status"], capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        server_status_last["error"] = ("状態の取得が時間切れになりました（Mac が重い可能性）" if isinstance(e, subprocess.TimeoutExpired)
+                                       else f"状態を取得できません（{type(e).__name__}）")
+        return
+    server_status_last.update(at=time.time(), data=_parse_server_status(out), error=None)
+
+
+def server_status_loop():
+    """開発サーバーの状態を裏で 15 秒ごとに取り直す（/api/status の応答を local-server の遅さで待たせないため）。"""
+    while True:
+        try:
+            server_status_refresh()
+        except Exception as e:
+            print(f"{time.strftime('%F %T')} 開発サーバーの状態の取得に失敗: {e}", file=sys.stderr, flush=True)
+        time.sleep(15)
 
 
 def server_status():
-    """local-server status の結果。取得に失敗した（Mac が重く 30 秒で時間切れ等）ときは、最後に取れた状態に
-    stale（取った時刻と失敗の理由）を付けて返す。一度も取れていなければ error だけ。"""
-    try:
-        out = subprocess.run([LOCAL_SERVER, "status"], capture_output=True, text=True, timeout=30).stdout
-    except (OSError, subprocess.TimeoutExpired) as e:
-        err = "状態の取得が時間切れになりました（Mac が重い可能性）" if isinstance(e, subprocess.TimeoutExpired) else f"状態を取得できません（{type(e).__name__}）"
-        if server_status_last["data"] is None:
-            return {"error": err}
-        return {**server_status_last["data"], "stale": {"at": server_status_last["at"], "error": err}}
-    data = _parse_server_status(out)
-    server_status_last.update(at=time.time(), data=data)
-    return data
+    """裏で取った最新の状態をすぐ返す。最後の取得が失敗した・古い（90 秒超）ときは stale（取った時刻と理由）を付ける。
+    一度も取れていなければ error だけ（取得中か失敗の理由）。"""
+    last = server_status_last
+    if last["data"] is None:
+        return {"error": last["error"] or "開発サーバーの状態を取得しています…"}
+    if last["error"] or time.time() - last["at"] > 90:
+        return {**last["data"], "stale": {"at": last["at"], "error": last["error"] or "状態の取得に時間がかかっています（Mac が重い可能性）"}}
+    return last["data"]
 
 
 def _parse_server_status(out):
@@ -5629,6 +5647,7 @@ def main():
     threading.Thread(target=today_loop, daemon=True).start()
     threading.Thread(target=pr_loop, daemon=True).start()
     threading.Thread(target=watch_loop, daemon=True).start()
+    threading.Thread(target=server_status_loop, daemon=True).start()
     threading.Thread(target=model_switch_loop, daemon=True).start()
     httpd = ThreadingHTTPServer((cfg["bind"], cfg["port"]), Handler)
     print(f"dev-dashboard: {cfg['bind']}:{cfg['port']} 許可: {', '.join(cfg['allow_ips'])}", flush=True)
