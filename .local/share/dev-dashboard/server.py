@@ -182,11 +182,25 @@ def memo_write(text, base):
         return new, 200
 
 
+server_status_last = {"at": 0, "data": None}  # 最後に取れた状態（取得に失敗したときに代わりに出す）
+
+
 def server_status():
+    """local-server status の結果。取得に失敗した（Mac が重く 30 秒で時間切れ等）ときは、最後に取れた状態に
+    stale（取った時刻と失敗の理由）を付けて返す。一度も取れていなければ error だけ。"""
     try:
         out = subprocess.run([LOCAL_SERVER, "status"], capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.TimeoutExpired) as e:
-        return {"error": str(e)}
+        err = "状態の取得が時間切れになりました（Mac が重い可能性）" if isinstance(e, subprocess.TimeoutExpired) else f"状態を取得できません（{type(e).__name__}）"
+        if server_status_last["data"] is None:
+            return {"error": err}
+        return {**server_status_last["data"], "stale": {"at": server_status_last["at"], "error": err}}
+    data = _parse_server_status(out)
+    server_status_last.update(at=time.time(), data=data)
+    return data
+
+
+def _parse_server_status(out):
     envs = {e: {} for e in ENVS}
     other = []
     for line in out.splitlines():

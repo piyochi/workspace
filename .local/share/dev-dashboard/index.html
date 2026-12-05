@@ -28,6 +28,8 @@ header { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: -1
 /* 開発サーバーの稼働状況（タイトル行の中に置くので縦幅は増えない）。環境番号 + api・app・sqs の点。押すとその環境の起動・停止・再起動のメニュー */
 .hsrv { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 3px; cursor: pointer; font-size: 11px; }
 .hsrv:empty { display: none; }
+.hsrv.stale { opacity: .55; }
+.srv-stale { font-size: 12px; color: var(--warn); margin-bottom: 6px; }
 .hsrv-env { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-weight: 700; }
 .hsrv-env.up { color: var(--text); }
 .hsrv-env .dot { width: 7px; height: 7px; }
@@ -797,6 +799,8 @@ let jobPolling = null;
 function renderHeadServers(s) {
   hsrvStatus = s;
   const word = (v) => v === "detached" ? "枠外" : v ? "動作中" : "停止";
+  $("hsrv").classList.toggle("stale", !!s.stale);
+  $("hsrv").title = s.stale ? `${s.stale.error}。最後に取れた状態を表示しています` : "";
   $("hsrv").innerHTML = s.error ? "" : Object.entries(s.envs).map(([env, comps]) => {
     const cs = ["api", "app", "sqs"];
     return `<span class="hsrv-env ${cs.some((c) => comps[c]) ? "up" : ""}${hsrvPop && hsrvPop.dataset.env === env ? " open" : ""}" data-env="${env}" title="${env}: ${cs.map((c) => `${c} ${word(comps[c])}`).join("・")}">${env.replace("env", "")}${
@@ -864,8 +868,10 @@ window.addEventListener("scroll", closeHsrvPop, { passive: true });
 function renderServers(s) {
   renderHeadServers(s);
   if (s.error) { $("servers").innerHTML = `<div class="err">${esc(s.error)}</div>`; return; }
+  // 取得に失敗したときは、最後に取れた状態を「○分前」と添えて出す（消さない）
+  const stale = s.stale ? `<div class="srv-stale">⚠️ ${esc(s.stale.error)}。${Math.max(0, Math.round((Date.now() / 1000 - s.stale.at) / 60))} 分前の状態を表示しています</div>` : "";
   const busy = !!(window.__job && window.__job.running);
-  $("servers").innerHTML = Object.entries(s.envs).map(([env, comps]) => `
+  $("servers").innerHTML = stale + Object.entries(s.envs).map(([env, comps]) => `
     <div class="env">
       <span class="env-name">${env}</span>
       <span class="chips">${["api", "app", "sqs"].map((c) =>
