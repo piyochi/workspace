@@ -21,9 +21,13 @@ main { max-width: 560px; margin: 0 auto; padding: 12px 16px 24px; }
 /* ヘッダーは上に固定（スクロールしてもついてくる）。モーダル（z-index 10）より下 */
 header { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: -12px -16px 8px; padding: 8px 16px 6px;
          border-bottom: 1px solid var(--line); }
-.head-row { display: flex; justify-content: space-between; align-items: baseline; }
+.head-row { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.head-row h1, .head-row .updated { white-space: nowrap; }
+.head-row .updated { font-size: 11px; font-variant-numeric: tabular-nums; }
+.head-btns { display: flex; gap: 6px; margin-left: auto; flex: none; }
 /* 開発サーバーの稼働状況（タイトル行の中に置くので縦幅は増えない）。環境番号 + api・app・sqs の点。押すとその環境の起動・停止・再起動のメニュー */
-.hsrv { display: inline-flex; align-self: center; gap: 9px; margin: 0 8px 0 auto; padding-right: 10px; cursor: pointer; font-size: 11px; }
+.hsrv { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 3px; cursor: pointer; font-size: 11px; }
+.hsrv:empty { display: none; }
 .hsrv-env { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-weight: 700; }
 .hsrv-env.up { color: var(--text); }
 .hsrv-env .dot { width: 7px; height: 7px; }
@@ -563,9 +567,9 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
 .cell.main { grid-column: 1 / -1; min-height: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .cell.main .cell-name { font-weight: 600; }
 .cell.main .cell-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.h-nippo { font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line, #ccc); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex-shrink: 0; margin-left: auto; margin-right: 10px; align-self: center; }
+.h-nippo { font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line, #ccc); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex-shrink: 0; white-space: nowrap; }
 .h-nippo:hover, .h-nippo:focus-visible { border-color: var(--accent); color: var(--accent); }
-.h-rmk { font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex-shrink: 0; margin-right: 10px; align-self: center; white-space: nowrap; }
+.h-rmk { font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex-shrink: 0; white-space: nowrap; }
 .h-rmk:hover, .h-rmk:focus-visible { border-color: var(--accent); color: var(--accent); }
 .h-rmk.rmk-due { border-color: var(--warn); color: var(--warn); }
 /* ヘッダーの「キー」から開いたときは、キーの欄をヘッダーの下に浮かせる */
@@ -576,7 +580,9 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
 <body>
 <main>
   <header>
-    <div class="head-row"><h1>開発ダッシュボード</h1><span class="hsrv" id="hsrv"></span><button type="button" class="h-nippo" id="h-nippo" title="今日の日報を開く（日報の欄の「今日の日報」と同じ）">日報</button><button type="button" class="h-rmk" id="h-rmk" title="Redmine の API キーを登録し直す・接続確認（Redmine の欄の「キー」と同じ）">キー</button><span class="updated" id="updated">読み込み中…</span></div>
+    <!-- 1 段目: タイトル・更新時刻 / 右に日報・キー。2 段目: 開発サーバー（環境 1〜6）。3 段目: CPU・メモリ -->
+    <div class="head-row"><h1>開発ダッシュボード</h1><span class="updated" id="updated">読み込み中…</span><span class="head-btns"><button type="button" class="h-nippo" id="h-nippo" title="今日の日報を開く（日報の欄の「今日の日報」と同じ）">日報</button><button type="button" class="h-rmk" id="h-rmk" title="Redmine の API キーを登録し直す・接続確認（Redmine の欄の「キー」と同じ）">キー</button></span></div>
+    <div class="hsrv" id="hsrv"></div>
     <div class="sys">
       <div class="gauge" id="g-cpu"><span class="gauge-label">CPU</span><div class="bar"><i style="width:0"></i></div><span class="gauge-val">–</span></div>
       <div class="gauge" id="g-mem"><span class="gauge-label">メモリ</span><div class="bar"><i style="width:0"></i></div><span class="gauge-val">–</span></div>
