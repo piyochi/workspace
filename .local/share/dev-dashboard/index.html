@@ -245,6 +245,17 @@ button.wt-addbtn { flex: none; font-size: 10px; padding: 0 5px; line-height: 16p
 .wt-sug-item .sj { overflow: hidden; text-overflow: ellipsis; }
 .wt-sug-none { padding: 4px 8px; color: var(--muted); }
 .wt-add-msg { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.rmk { margin-top: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.rmk-note { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+.rmk-row { display: flex; gap: 6px; margin: 0; }
+.rmk-row input { flex: 1; min-width: 0; }
+.rmk-row button { flex: none; font-size: 12px; }
+.rmk-res { font-size: 12px; margin-top: 6px; }
+.rmk-res:empty { display: none; }
+.rmk-res div { margin-top: 2px; }
+.rmk-age { font-size: 12px; margin-bottom: 4px; }
+.rmk-due { color: var(--warn); }
+button.rmk-due { border-color: var(--warn); }
 .wt-add-msg:empty { display: none; }
 .wt-add-msg.err { color: var(--bad); }
 .sec { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; }
@@ -554,12 +565,18 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
 .cell.main .cell-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .h-nippo { font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line, #ccc); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex-shrink: 0; margin-left: auto; margin-right: 10px; align-self: center; }
 .h-nippo:hover, .h-nippo:focus-visible { border-color: var(--accent); color: var(--accent); }
+.h-rmk { font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex-shrink: 0; margin-right: 10px; align-self: center; white-space: nowrap; }
+.h-rmk:hover, .h-rmk:focus-visible { border-color: var(--accent); color: var(--accent); }
+.h-rmk.rmk-due { border-color: var(--warn); color: var(--warn); }
+/* ヘッダーの「キー」から開いたときは、キーの欄をヘッダーの下に浮かせる */
+.rmk.rmk-pop { position: fixed; z-index: 40; width: min(420px, calc(100vw - 32px)); margin: 0; background: var(--card); color: var(--text);
+               box-shadow: 0 6px 20px rgba(0,0,0,.18); }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <div class="head-row"><h1>開発ダッシュボード</h1><span class="hsrv" id="hsrv"></span><button type="button" class="h-nippo" id="h-nippo" title="今日の日報を開く（日報の欄の「今日の日報」と同じ）">日報</button><span class="updated" id="updated">読み込み中…</span></div>
+    <div class="head-row"><h1>開発ダッシュボード</h1><span class="hsrv" id="hsrv"></span><button type="button" class="h-nippo" id="h-nippo" title="今日の日報を開く（日報の欄の「今日の日報」と同じ）">日報</button><button type="button" class="h-rmk" id="h-rmk" title="Redmine の API キーを登録し直す・接続確認（Redmine の欄の「キー」と同じ）">キー</button><span class="updated" id="updated">読み込み中…</span></div>
     <div class="sys">
       <div class="gauge" id="g-cpu"><span class="gauge-label">CPU</span><div class="bar"><i style="width:0"></i></div><span class="gauge-val">–</span></div>
       <div class="gauge" id="g-mem"><span class="gauge-label">メモリ</span><div class="bar"><i style="width:0"></i></div><span class="gauge-val">–</span></div>
@@ -622,7 +639,13 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
   <details class="sec" data-key="redmine" open>
     <summary><h2>Redmine 担当チケット</h2></summary>
     <div id="redmine"></div>
-    <div class="link-more"><button id="redmine-more">もっと見る</button><button id="redmine-reload">取り直す</button><button id="send-open" title="チケット番号を選んで、tmux の枠の Claude / Codex に /ct-redmine などを送る">tmux に送る</button> <span class="label" id="redmine-meta"></span></div>
+    <div class="link-more"><button id="redmine-more">もっと見る</button><button id="redmine-reload">取り直す</button><button id="send-open" title="チケット番号を選んで、tmux の枠の Claude / Codex に /ct-redmine などを送る">tmux に送る</button><button id="rmk-open" title="Redmine の API キーを登録し直す・接続確認">キー</button> <span class="label" id="redmine-meta"></span></div>
+    <div class="rmk" id="rmk" hidden>
+      <div class="rmk-age" id="rmk-age"></div>
+      <div class="rmk-note">Redmine の「個人設定 → APIアクセスキー」で表示したキーを貼り付けてください。Redmine で確かめてから ~/.zshrc を書き換え、続けて接続確認をします（キーは画面・ログに出しません）。</div>
+      <form class="rmk-row" id="rmk-form" autocomplete="off"><input id="rmk-in" type="password" autocomplete="new-password" spellcheck="false" placeholder="新しい API キー"><button type="submit" id="rmk-save">登録</button><button type="button" id="rmk-check">接続確認</button></form>
+      <div class="rmk-res" id="rmk-res"></div>
+    </div>
   </details>
 
   <details class="sec" data-key="specqa" open>
@@ -2881,6 +2904,78 @@ $("redmine-reload").onclick = async (e) => {
   const b = e.target; b.disabled = true; b.textContent = "取り直し中…";
   try { await loadRedmine(true); } finally { b.disabled = false; b.textContent = "取り直す"; }
 };
+// Redmine の API キーの登録と接続確認（キーはサーバーへ送るだけで、画面・localStorage に残さない）
+(() => {
+  const box = $("rmk"), inp = $("rmk-in"), res = $("rmk-res");
+  const post = async (path, body) => {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" }, body: JSON.stringify(body || {}) });
+    try { return await r.json(); } catch (_) { return { ok: false, error: `HTTP ${r.status}` }; }
+  };
+  const show = (d, head) => {
+    const rows = [];
+    if (head) rows.push(`<div>${head}</div>`);
+    if (d.error) rows.push(`<div>⚠️ ${esc(d.error)}</div>`);
+    for (const c of d.checks || []) rows.push(`<div>${c.ok ? "✅" : "⚠️"} ${esc(c.label)}: ${esc(c.msg)}</div>`);
+    for (const n of d.notes || []) rows.push(`<div>⚠️ ${esc(n)}</div>`);
+    if (d.saved) rows.push(`<div class="rmk-note">動いている tmux の枠の Claude・Codex は、起動し直すまで古いキーのままです。</div>`);
+    res.innerHTML = rows.join("");
+  };
+  const busy = (on) => { $("rmk-save").disabled = $("rmk-check").disabled = on; };
+  // 登録からの日数（30 日で交換）。ボタンとパネルの上に出す
+  const age = $("rmk-age");
+  const showAge = (a) => {
+    if (!a) return;
+    for (const btn of [$("rmk-open"), $("h-rmk")]) {
+      btn.textContent = a.due ? "キー ⚠️" : "キー";
+      btn.classList.toggle("rmk-due", !!a.due);
+    }
+    if (a.updated_at == null) age.textContent = `登録日時の記録がありません（${a.rotate_days} 日ごとに交換。次の登録から記録します）`;
+    else {
+      const d = new Date(a.updated_at * 1000);
+      const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      age.textContent = `前回の登録: ${ymd}（${a.age_days} 日前）・${a.due ? "交換の時期です" : `あと ${Math.max(0, a.rotate_days - a.age_days)} 日で交換`}`;
+    }
+    age.classList.toggle("rmk-due", !!a.due);
+  };
+  const loadAge = async () => { try { showAge(await post("/api/redmine/key/age")); } catch (_) {} };
+  loadAge(); setInterval(loadAge, 3600 * 1000);
+  const check = async () => {
+    busy(true); res.innerHTML = "<div>接続確認中…</div>";
+    try { const d = await post("/api/redmine/key/check"); show(d); showAge(d.age); } catch (e) { show({ error: String(e) }); } finally { busy(false); }
+  };
+  // 欄は Redmine の欄の中にある 1 つだけ。ヘッダーから開いたときはヘッダーの下に浮かせ（.rmk-pop）、閉じたら元の場所に戻す
+  const home = box.parentNode, homeNext = box.nextSibling;
+  const close = () => {
+    box.hidden = true; inp.value = ""; res.innerHTML = "";
+    if (box.classList.contains("rmk-pop")) { box.classList.remove("rmk-pop"); box.style.top = box.style.left = ""; home.insertBefore(box, homeNext); }
+  };
+  const openInline = () => { if (box.classList.contains("rmk-pop")) close(); box.hidden = false; inp.focus(); };
+  const openPop = () => {
+    const b = $("h-rmk").getBoundingClientRect();
+    box.classList.add("rmk-pop"); document.body.appendChild(box); box.hidden = false;
+    box.style.top = `${b.bottom + 6}px`;
+    box.style.left = `${Math.max(8, Math.min(b.left, window.innerWidth - box.offsetWidth - 8))}px`;
+    inp.focus();
+  };
+  $("rmk-open").onclick = () => { if (!box.hidden && !box.classList.contains("rmk-pop")) close(); else openInline(); };
+  $("h-rmk").onclick = (e) => { e.stopPropagation(); if (!box.hidden && box.classList.contains("rmk-pop")) close(); else { if (!box.hidden) close(); openPop(); } };
+  document.addEventListener("mousedown", (e) => { if (box.classList.contains("rmk-pop") && !box.hidden && !box.contains(e.target) && e.target !== $("h-rmk")) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && box.classList.contains("rmk-pop") && !box.hidden) close(); });
+  $("rmk-check").onclick = check;
+  $("rmk-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const key = inp.value.trim();
+    if (!key) { inp.focus(); return; }
+    busy(true); res.innerHTML = "<div>Redmine で確かめています…</div>";
+    let d;
+    try { d = await post("/api/redmine/key", { key }); } catch (err) { d = { ok: false, error: String(err) }; }
+    inp.value = "";  // 成否にかかわらず消す
+    busy(false);
+    show(d, d.saved ? `🔑 登録しました${d.user ? `（${esc(d.user.login)}）` : ""}` : "");
+    if (d.age) showAge(d.age);
+    if (d.saved) loadRedmine(true);
+  };
+})();
 $("rm-back").onclick = (e) => { e.preventDefault(); closeRm(); };
 $("rm-cat").onchange = () => { $("rm-all").scrollTop = 0; renderRmAll(); };
 $("rm-q").oninput = () => { clearTimeout(rmTimer); rmTimer = setTimeout(() => { $("rm-all").scrollTop = 0; renderRmAll(); }, 200); };

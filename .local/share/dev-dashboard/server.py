@@ -13,6 +13,9 @@
                        今日（朝 4:00 以降）の作業（today）と、今日作業した担当外・完了済みのチケット（today_extra）
   GET  /api/watch    … hub の監視（/na-order で固定したチケットの枠・段階・状態。refresh=1 でその場で判定、tickets=番号… で確かめる）
   POST /api/watch/add … 監視に1件足す（{"ticket": 番号, "pos": 順位（任意）}。/na-order 番号 [順位] と同じ。order.json の末尾か順位の位置）
+  POST /api/redmine/key … Redmine の API キーを登録（{"key": 新しいキー}。/users/current.json で確かめてから ~/.zshrc の export の行と tmux の全体の環境変数を書き換え、接続確認の結果を返す。キーは応答に出さない）
+  POST /api/redmine/key/age … 登録からの日数（cache/redmine_key.json。30 日で交換を 1 日 1 回 Slack DM と tmux で知らせる）
+  POST /api/redmine/key/check … 今のキーの接続確認（/users/current.json・ほかの zsh の起動ファイル・tmux の全体の環境変数）
   POST /api/watch/remove … 監視から1件外す（{"ticket": 番号}。/na-order -番号 と同じ。order.json から消す）
   GET  /api/history  … 1 チケットを全期間で探す（Claude・Codex の記録全部と各環境の git のコミット）
   POST /api/link     … [n] の枠の連動先（@link_slot。「2,4」のように複数可）を付ける・外す
@@ -1692,17 +1695,19 @@ REPO_NAMES = ("ticket_v2_api", "ticket_v2")
 
 
 def redmine_creds():
-    """Redmine の接続先と API キー。launchd には ~/.zshrc の環境変数が渡らないので、export の行を読む（別ファイルに写さない）。"""
-    vals = {k: os.environ.get(k, "") for k in ("REDMINE_HOST", "REDMINE_API_KEY")}
-    if not all(vals.values()):
-        try:
-            with open(os.path.join(HOME, ".zshrc")) as f:
-                for line in f:
-                    m = re.match(r"\s*export\s+(REDMINE_HOST|REDMINE_API_KEY)=(.*)$", line)
-                    if m and not vals[m.group(1)]:
-                        vals[m.group(1)] = m.group(2).strip().strip("'\"")
-        except OSError:
-            pass
+    """Redmine の接続先と API キー。~/.zshrc の export の行を正とし（ダッシュボードの「キー」で書き換えるため）、無いときだけ環境変数を使う。
+    launchd には ~/.zshrc の環境変数が渡らない。起動時に受け継いだ古い値で書き換え後のキーが隠れないよう、ファイルを先に読む（別ファイルに写さない）。"""
+    vals = {"REDMINE_HOST": "", "REDMINE_API_KEY": ""}
+    try:
+        with open(os.path.join(HOME, ".zshrc")) as f:
+            for line in f:
+                m = re.match(r"\s*export\s+(REDMINE_HOST|REDMINE_API_KEY)=(.*)$", line)
+                if m and not vals[m.group(1)]:
+                    vals[m.group(1)] = m.group(2).strip().strip("'\"")
+    except OSError:
+        pass
+    for k in vals:
+        vals[k] = vals[k] or os.environ.get(k, "")
     return vals["REDMINE_HOST"].rstrip("/"), vals["REDMINE_API_KEY"]
 
 
@@ -1717,6 +1722,138 @@ def redmine_call(path, method="GET", body=None):
     with urllib.request.urlopen(req, timeout=15) as r:
         raw = r.read()
     return json.loads(raw) if raw.strip() else {}
+
+
+def redmine_whoami(host, key):
+    """そのキーで GET /users/current.json を呼ぶ。(HTTP のコード, {login, name, admin} か None, エラーの説明)。キーは返さない・書き出さない。"""
+    import urllib.request
+    import urllib.error
+    req = urllib.request.Request(f"{host}/users/current.json", headers={"X-Redmine-API-Key": key})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            u = json.load(r).get("user") or {}
+        name = " ".join(x for x in (u.get("lastname"), u.get("firstname")) if x)
+        return r.status, {"login": u.get("login"), "name": name, "admin": bool(u.get("admin"))}, ""
+    except urllib.error.HTTPError as e:
+        return e.code, None, {401: "キーが無効です（401）", 403: "権限がありません（403）"}.get(e.code, f"HTTP {e.code}")
+    except (OSError, ValueError) as e:
+        return 0, None, f"接続できません（{type(e).__name__}）"
+
+
+REDMINE_KEY_RE = re.compile(r"[A-Za-z0-9]{20,64}")
+ZSHRC_KEY_LINE = re.compile(r"\s*export\s+REDMINE_API_KEY=")
+
+
+RMKEY_STATE = os.path.join(CACHE, "redmine_key.json")  # 登録日時と知らせた日時だけ（キーは書かない）
+RMKEY_ROTATE_DAYS = 30  # この日数を過ぎたら交換を知らせる（2026-12-05 ユーザー「月に１回は交換するようにしたい」）
+
+
+def rmkey_state():
+    try:
+        with open(RMKEY_STATE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def rmkey_age():
+    """{updated_at, age_days, due}。登録の記録が無ければ updated_at=None・due=True。"""
+    at = rmkey_state().get("updated_at")
+    if not isinstance(at, (int, float)):
+        return {"updated_at": None, "age_days": None, "due": True, "rotate_days": RMKEY_ROTATE_DAYS}
+    age = (time.time() - at) / 86400
+    return {"updated_at": at, "age_days": int(age), "due": age >= RMKEY_ROTATE_DAYS, "rotate_days": RMKEY_ROTATE_DAYS}
+
+
+def rmkey_remind():
+    """交換の時期（登録から RMKEY_ROTATE_DAYS 日・記録なし）なら 1 日 1 回 Slack DM と tmux で知らせる。監視の周期ごとに呼ぶ。"""
+    a = rmkey_age()
+    if not a["due"]:
+        return
+    st = rmkey_state()
+    if time.time() - (st.get("reminded_at") or 0) < 86400:
+        return
+    if a["updated_at"] is None:
+        msg = "🔑 Redmine の API キーの登録日時の記録がありません。ダッシュボードの Redmine 欄の「キー」から交換してください（月 1 回）"
+    else:
+        msg = f"🔑 Redmine の API キーを登録してから {a['age_days']} 日たちました。Redmine で再発行し、ダッシュボードの Redmine 欄の「キー」から登録してください"
+    st["reminded_at"] = time.time()
+    _json_save(RMKEY_STATE, st)
+    tmux_notify(msg[:150])
+    slack_dm("dev-dashboard\n" + msg)
+
+
+def redmine_key_check():
+    """今の設定で Redmine に繋がるか。ダッシュボードが読むキー（~/.zshrc）で /users/current.json を呼び、シェル・tmux が別のキーで上書きしていないかも見る。"""
+    host, key = redmine_creds()
+    if not host or not key:
+        return {"ok": False, "checks": [{"ok": False, "label": "設定", "msg": "REDMINE_HOST / REDMINE_API_KEY が ~/.zshrc にありません"}]}
+    code, user, err = redmine_whoami(host, key)
+    checks = [{"ok": code == 200, "label": "ダッシュボード → Redmine",
+               "msg": f"接続できました（{user['login']}{' ' + user['name'] if user['name'] else ''}）" if code == 200 else err}]
+    # シェル（ct-redmine・hub のスクリプトの zsh -ic）が同じキーを読むか。zsh -ic は launchd から 50 秒ほどかかるので起動せず、
+    # 上書きしうる場所（ほかの zsh の起動ファイル・tmux の全体の環境変数）を値を出さずに照合する
+    over = []
+    for name in (".zshenv", ".zprofile", ".zlogin"):
+        try:
+            with open(os.path.join(HOME, name), encoding="utf-8", errors="replace") as f:
+                if any(re.search(r"\bREDMINE_API_KEY=", l) for l in f):
+                    over.append("~/" + name)
+        except OSError:
+            pass
+    checks.append({"ok": not over, "label": "シェルの起動ファイル",
+                   "msg": "~/.zshrc 以外で設定していません" if not over else f"{'・'.join(over)} でも設定しています（そちらが優先されることがあります）"})
+    try:
+        out = subprocess.run(["tmux", "show-environment", "-g"], capture_output=True, text=True, timeout=5).stdout
+        val = next((l.split("=", 1)[1] for l in out.splitlines() if l.startswith("REDMINE_API_KEY=")), None)
+        if val is not None:
+            same = hmac.compare_digest(val, key)
+            checks.append({"ok": same, "label": "tmux の全体の環境変数", "msg": "同じキーです" if same else "古いキーのままです（これから開く枠に古いキーが渡ります）"})
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {"ok": all(c["ok"] for c in checks), "user": user, "checks": checks, "age": rmkey_age()}
+
+
+def redmine_key_set(key):
+    """新しい API キーを確かめてから ~/.zshrc の export の行を書き換え、tmux の全体の環境変数もそろえ、接続確認の結果を返す。
+    キーは応答・ログに出さない。確かめで断られたら何も書き換えない。"""
+    key = (key or "").strip()
+    if not REDMINE_KEY_RE.fullmatch(key):
+        return {"ok": False, "error": "キーの形が違います（英数字 20〜64 文字）"}
+    host, old = redmine_creds()
+    if not host:
+        return {"ok": False, "error": "REDMINE_HOST が ~/.zshrc にありません"}
+    if key == old:
+        return {"ok": False, "error": "今のキーと同じです"}
+    code, user, err = redmine_whoami(host, key)
+    if code != 200:
+        return {"ok": False, "error": f"新しいキーを Redmine が受け付けませんでした: {err}。何も書き換えていません"}
+    path = os.path.realpath(os.path.join(HOME, ".zshrc"))
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    hit = [i for i, l in enumerate(lines) if ZSHRC_KEY_LINE.match(l)]
+    if len(hit) > 1:
+        return {"ok": False, "error": f"~/.zshrc に REDMINE_API_KEY の行が {len(hit)} 行あります。1 行にしてから登録してください"}
+    line = f'export REDMINE_API_KEY="{key}"\n'
+    if hit:
+        lines[hit[0]] = line
+    else:
+        lines.append(("" if not lines or lines[-1].endswith("\n") else "\n") + line)
+    tmp = path + ".tmp-rmkey"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, os.stat(path).st_mode & 0o777)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+    os.replace(tmp, path)
+    notes = []
+    try:  # これから開く tmux の枠にも新しいキーを渡す（動いている枠の Claude は起動し直すまで古いキー）
+        subprocess.run(["tmux", "set-environment", "-g", "REDMINE_API_KEY", key], capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        notes.append("tmux の全体の環境変数は更新できませんでした")
+    redmine_cache["at"] = 0
+    _json_save(RMKEY_STATE, {"updated_at": time.time(), "login": user.get("login")})
+    res = redmine_key_check()
+    res.update(saved=True, user=user, notes=notes)
+    return res
 
 
 def redmine_statuses(issue_id):
@@ -3742,6 +3879,10 @@ def watch_once():
     except Exception as e:
         print(f"{time.strftime('%F %T')} 利用枠の確認に失敗: {e}", file=sys.stderr, flush=True)
     try:
+        rmkey_remind()
+    except Exception as e:
+        print(f"{time.strftime('%F %T')} Redmine のキーの交換時期の確認に失敗: {e}", file=sys.stderr, flush=True)
+    try:
         defer_check(slots)
     except Exception as e:
         print(f"{time.strftime('%F %T')} 圧縮を延ばしたまま止まった枠の確認に失敗: {e}", file=sys.stderr, flush=True)
@@ -5048,7 +5189,7 @@ def defer_check(slots):
         print(f"{time.strftime('%F %T')} {note}", file=sys.stderr, flush=True)
 
 
-USAGE_STOP = {"5h": 90, "週": 95}  # Claude の利用枠がこの % 以上になったら全部止める（2026-11-27 ユーザー「超えそうになったら全てストップ。週制限も同じ」）
+USAGE_STOP = {"5h": 90, "週": 98}  # Claude の利用枠がこの % 以上になったら全部止める（2026-11-27 ユーザー「超えそうになったら全てストップ。週制限も同じ」。週は 2026-12-04 ユーザー「98%に上げて」で 95→98）
 
 
 def usage_guard(slots):
@@ -5334,6 +5475,15 @@ class Handler(BaseHTTPRequestHandler):
             if not watch_remove(n):
                 return self.send_json({"error": f"#{n} は監視に入っていません"}, 404)
             return self.send_json({"ok": True, **{k: v for k, v in watch_cache.items() if not k.startswith("_")}})
+        if self.path == "/api/redmine/key":  # Redmine の API キーの登録（確かめてから ~/.zshrc を書き換え、接続確認まで）
+            try:
+                return self.send_json(redmine_key_set(req.get("key")))
+            except OSError as e:
+                return self.send_json({"ok": False, "error": f"書き換えに失敗しました（{type(e).__name__}）"}, 500)
+        if self.path == "/api/redmine/key/age":  # 登録からの日数だけ（Redmine には繋がない）
+            return self.send_json(rmkey_age())
+        if self.path == "/api/redmine/key/check":  # 今のキーの接続確認
+            return self.send_json(redmine_key_check())
         if self.path == "/api/watch/add":  # 監視の欄の追加（/na-order 番号 [順位] と同じ）
             n, pos = str(req.get("ticket") or ""), req.get("pos")
             if not re.fullmatch(r"\d{4,6}", n):
