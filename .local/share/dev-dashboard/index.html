@@ -144,8 +144,8 @@ main { padding-bottom: calc(var(--ft-h, 0px) + 24px); }
   max-height: calc(100vh - 16px); overflow-y: auto; }
 .fc-pop[hidden] { display: none; }
 .fc-pop.pinned { box-shadow: 0 10px 30px rgba(0,0,0,.28); outline: 2px solid var(--accent); }
-/* 固定中は画面の大きさに合わせて上限を決める（高さは画面の 55%・幅は画面の 40%。JS の fcPinFit が下端を超えないよう詰める）。帯は sticky で中をスクロールしても残す */
-.fc-pop.pinned { width: clamp(320px, 40vw, 640px); max-width: calc(100vw - 24px); max-height: max(240px, 55vh); }
+/* 固定中は画面の大きさに合わせて上限を決める（高さは画面の 55%・幅は画面の 40% + 40px。JS の fcPinFit が下端を超えないよう詰める）。帯は sticky で中をスクロールしても残す */
+.fc-pop.pinned { width: clamp(360px, calc(40vw + 40px), 680px); max-width: calc(100vw - 24px); max-height: max(240px, 55vh); }
 .fc-pop.pinned .fc-memo-body { max-height: 30vh; }
 .fc-pop.pinned .fc-memo-ta { max-height: 30vh; }
 .fc-pin-bar { position: sticky; top: -10px; z-index: 2; display: flex; align-items: center; gap: 6px; margin: -10px -12px 8px; padding: 4px 8px 4px 12px; background: color-mix(in srgb, var(--accent) 14%, var(--card)); border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; cursor: grab; user-select: none; font-size: 11px; color: var(--muted); }
