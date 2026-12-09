@@ -33,6 +33,7 @@ NEXT_PREFIX = re.compile(r"^\s*/na-next(?:\s+(.*))?$")
 SLOT_PREFIX = re.compile(r"^\s*/na-slot(?:\s+(.*))?$")
 GO_PREFIX = re.compile(r"^\s*/na-go(?:\s+(.*))?$")
 SERVER_PREFIX = re.compile(r"^\s*/na-server-status(?:\s+(.*))?$")
+MEMO_PREFIX = re.compile(r"^\s*/na-memo(?:\s+(.*))?$", re.S)  # 本文に改行があっても拾う（改行は空白にして1行で足す）
 DRY_RUN = "--dry-run" in sys.argv  # 送信の直前で止める（条件の確認用）
 
 
@@ -254,6 +255,14 @@ def hook_main():
             msg = "na-server-status " + server_status_cmd(args)
         except Exception as e:
             msg = f"na-server-status ⛔ エラー: {type(e).__name__}: {e}"
+    elif MEMO_PREFIX.match(prompt):
+        # /na-memo: 開発ダッシュボードの「メモ」欄を見る・足す・消す（2026-12-08 ユーザー指定）
+        args = (MEMO_PREFIX.match(prompt).group(1) or "").split()
+        try:
+            import hub_memo as hm
+            msg = "na-memo " + hm.run(args)
+        except Exception as e:  # hub_memo.Refuse も含む（書き方の誤り・見出しが無い等）
+            msg = f"na-memo ⛔ {e}" if type(e).__name__ == "Refuse" else f"na-memo ⛔ エラー（開発ダッシュボードが動いているか確認）: {type(e).__name__}: {e}"
     elif GO_PREFIX.match(prompt):
         # /na-go 番号 [枠] [--branch 名前] [force]: ct-ship-loop を頼み、終わったら ct-finish を自動で頼む（E ができるまで1件ずつ）
         args = (GO_PREFIX.match(prompt).group(1) or "").split()
@@ -280,7 +289,7 @@ def hook_main():
         except Exception as e:  # hook が落ちてもプロンプトは Claude に渡さない
             msg = f"na-to ⛔ エラーで送っていません: {type(e).__name__}: {e}"
     else:
-        return  # /na-to・/na-list・/na-redmine・/na-order・/na-watch・/na-next・/na-slot・/na-go・/na-server-status 以外は何もしない（通常どおり Claude に渡す）
+        return  # /na-to・/na-list・/na-redmine・/na-order・/na-watch・/na-next・/na-slot・/na-go・/na-server-status・/na-memo 以外は何もしない（通常どおり Claude に渡す）
     print(json.dumps({"decision": "block", "reason": msg, "suppressOriginalPrompt": True}, ensure_ascii=False))
     reset_pane_state()
 

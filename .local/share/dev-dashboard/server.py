@@ -16,6 +16,8 @@
   POST /api/redmine/key … Redmine の API キーを登録（{"key": 新しいキー}。/users/current.json で確かめてから ~/.zshrc の export の行と tmux の全体の環境変数を書き換え、接続確認の結果を返す。キーは応答に出さない）
   POST /api/redmine/key/age … 登録からの日数（cache/redmine_key.json。30 日で交換を 1 日 1 回 Slack DM と tmux で知らせる）
   POST /api/redmine/key/check … 今のキーの接続確認（/users/current.json・ほかの zsh の起動ファイル・tmux の全体の環境変数）
+  GET  /api/tickets  … 「チケット」欄: 担当＋レビューで相手に渡した・返した PR＋/na-order の固定。誰の番か（turn）・理由・固定の順位・隠したか
+  POST /api/tickets/hide … 「チケット」欄の ×（{"ticket", "sig", "on"}。自分の番に変わったら自動で戻る）
   POST /api/watch/remove … 監視から1件外す（{"ticket": 番号}。/na-order -番号 と同じ。order.json から消す）
   GET  /api/history  … 1 チケットを全期間で探す（Claude・Codex の記録全部と各環境の git のコミット）
   POST /api/link     … [n] の枠の連動先（@link_slot。「2,4」のように複数可）を付ける・外す
@@ -2264,7 +2266,7 @@ def refresh_prs():
         pr_cache.update(at=time.time(), prs=prs)
 
 
-review_cache = {"at": 0, "mine": {}, "requested": []}  # mine: (リポジトリ, ブランチ) -> レビュー状況 / requested: 自分が reviewer の PR
+review_cache = {"at": 0, "mine": {}, "requested": [], "reviewed": []}  # mine: (リポジトリ, ブランチ) -> レビュー状況 / requested: 自分が reviewer の PR
 
 
 def refresh_reviews():
@@ -2301,6 +2303,22 @@ def refresh_reviews():
         if m:
             requested.append({"ticket": m.group(1), "repo": (r.get("repository") or {}).get("name", ""), "number": r["number"], "url": r["url"],
                               "title": r.get("title", ""), "author": (r.get("author") or {}).get("login", ""), "updated": r.get("updatedAt", "")})
+    # 自分がレビューした（承認・変更要求・コメント）まだ開いている他の人の PR。「チケット」欄で相手の番として残す（2026-12-09）
+    me_login = gh_login()
+    try:
+        out = subprocess.run([gh, "search", "prs", "--reviewed-by=@me", "--state=open", *[a for repo in REPO_NAMES for a in ("--repo", f"{GH_OWNER}/{repo}")],
+                              "--json", "number,title,repository,url,author,updatedAt", "--limit", "50"],
+                             capture_output=True, text=True, timeout=30)
+        rrows = json.loads(out.stdout) if out.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        rrows = None
+    reviewed = []
+    for r in rrows or []:
+        m = TICKET.search(r.get("title", ""))
+        who = (r.get("author") or {}).get("login", "")
+        if m and who and who != me_login:
+            reviewed.append({"ticket": m.group(1), "repo": (r.get("repository") or {}).get("name", ""), "number": r["number"], "url": r["url"],
+                             "title": r.get("title", ""), "author": who, "updated": r.get("updatedAt", "")})
     with pr_lock:
         if ok:
             review_cache["mine"] = mine
@@ -2308,7 +2326,22 @@ def refresh_reviews():
             review_cache["mine"].update(mine)
         if rows is not None:
             review_cache["requested"] = requested
+        if rrows is not None:
+            review_cache["reviewed"] = reviewed
         review_cache["at"] = time.time()
+
+
+def gh_login():
+    """gh で認証している自分の GitHub のログイン名（1回だけ取る。other_prs と同じ gh_me に覚える）。"""
+    if not gh_me.get("login"):
+        gh = shutil.which("gh") or "/opt/homebrew/bin/gh"
+        try:
+            out = subprocess.run([gh, "api", "user", "--jq", ".login"], capture_output=True, text=True, timeout=15)
+            if out.returncode == 0 and out.stdout.strip():
+                gh_me["login"] = out.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return gh_me.get("login") or ""
 
 
 def pr_loop():
@@ -2355,7 +2388,7 @@ def latest_branches(branches):
     return [b for b in branches if b["branch"].startswith("backup/") or id(b) in keep]
 
 
-def redmine_view():
+def redmine_view(also=None):
     """担当チケットに、どの枠（セッション）・どの環境のブランチ・issue docs があるかを付ける。"""
     data = redmine_issues()
     if "error" in data:
@@ -2411,8 +2444,156 @@ def redmine_view():
     listed = mine | {str(i["id"]) for i in extra + recent}
     memo_ids = {str(int(n)) for n in MEMO_HEAD_TICKET.findall(memo_read()["text"])} - listed
     memo_extra = [{**item(i), "extra": True} for i in today_extra_issues(memo_ids, host, key, memo_cache) if i["status"]]
+    # ⑥ 「チケット」欄（tickets_view）から頼まれた番号（PR・固定の順）で、ここまでに無いもの
+    related_ids = set(also or ()) - listed - {str(i["id"]) for i in memo_extra}
+    related = [{**item(i), "extra": True} for i in today_extra_issues(related_ids, host, key, related_cache) if i["status"]]
     return {"fetched_at": data["fetched_at"], "issues": items, "mine_count": mine_count, "watch_count": len(watched), "history_days": HIST_DAYS, "pr_at": pr_cache["at"],
-            "today": tv, "today_extra": extra, "memo_extra": memo_extra}
+            "today": tv, "today_extra": extra, "memo_extra": memo_extra, "related": related}
+
+
+# ---- 「チケット」欄（2026-12-09〜）: Redmine の担当＋レビューで相手に渡したもの・返したもの＋/na-order の固定を1つの一覧にする ----
+# 各チケットに「誰の番か」（me / other）と理由を付ける。画面で優先度の上位2つのタブ＋その他に分け、固定の番号・メモを出す。
+# ×で隠したものは、相手が動いて自分の番に変わったら（理由が変わったら）また出す
+TICKETS_HIDDEN = os.path.join(CACHE, "tickets_hidden.json")
+TICKETS_DROP = ("終了", "却下")   # 一覧から外すステータス
+TICKETS_DONE = ("解決",)          # 外すが、/na-order で固定しているものは残す（差し戻しで戻ってくることがあるため）
+related_cache = {"at": 0, "ids": (), "issues": []}
+tickets_lock = threading.Lock()
+
+
+def tickets_hidden():
+    try:
+        with open(TICKETS_HIDDEN, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def tickets_hidden_save(d):
+    os.makedirs(CACHE, exist_ok=True)
+    tmp = TICKETS_HIDDEN + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(tmp, TICKETS_HIDDEN)
+
+
+def tickets_reasons():
+    """GitHub の PR から、チケット番号 -> [{kind, turn, text, url}]。turn: me（自分の番）/ other（相手の番）/ ""（補足だけ）。
+
+    自分の PR は、GitHub の判定（変更要求・承認）が Redmine の受け渡しより古いまま残ることがある
+    （直して Redmine で担当を戻しても「変更要求」のまま）。そのため自分の PR は一覧に入れる理由（other）だけにし、
+    自分の番かどうかは Redmine の担当で決める（tickets_view）。レビューを頼まれている PR だけは GitHub で自分の番にする。"""
+    with pr_lock:
+        mine_prs, prs = dict(review_cache["mine"]), dict(pr_cache["prs"])
+        requested, reviewed = list(review_cache["requested"]), list(review_cache.get("reviewed") or [])
+    me_login, out = gh_login(), {}
+
+    def add(n, kind, turn, text, url=""):
+        out.setdefault(str(n), []).append({"kind": kind, "turn": turn, "text": text, "url": url})
+    tag = lambda repo, num: f"{'front' if repo == 'ticket_v2' else 'api'}#{num}"
+    for (repo, br), rv in mine_prs.items():
+        m = GIT_BRANCH_TICKET.match(br) or TICKET.search(br)
+        if not m:
+            continue
+        pr = prs.get((repo, br)) or {}
+        t, url = tag(repo, pr.get("number", "?")), pr.get("url", "")
+        others = [v for v in rv.get("reviews") or [] if v.get("who") and v["who"] != me_login]
+        if pr.get("draft"):
+            add(m.group(1), "pr_draft", "", f"{t} 下書き", url)
+        elif rv.get("requests"):  # 頼み直した後も GitHub の判定は「変更要求」のまま残るので、依頼中を先に見る
+            add(m.group(1), "pr_waiting", "other", f"{t} レビュー待ち（{', '.join(rv['requests'])}）", url)
+        elif rv.get("decision") == "CHANGES_REQUESTED" or any(v["state"] == "CHANGES_REQUESTED" for v in others):
+            add(m.group(1), "pr_changes", "other", f"{t} 修正依頼あり", url)
+        elif rv.get("decision") == "APPROVED" or any(v["state"] == "APPROVED" for v in others):
+            add(m.group(1), "pr_approved", "other", f"{t} 承認済み", url)
+        elif any(v["state"] == "COMMENTED" for v in others):
+            add(m.group(1), "pr_commented", "other", f"{t} コメントあり", url)
+        else:
+            add(m.group(1), "pr_open", "", f"{t} レビュー未依頼", url)
+    req_keys = {(r["repo"], r["number"]) for r in requested}
+    for r in requested:
+        add(r["ticket"], "review_req", "me", f"{tag(r['repo'], r['number'])} レビュー依頼（{r['author']}）", r["url"])
+    for r in reviewed:
+        if (r["repo"], r["number"]) not in req_keys:
+            add(r["ticket"], "reviewed", "other", f"{tag(r['repo'], r['number'])} レビュー済み・{r['author']} の対応待ち", r["url"])
+    return out
+
+
+view_lock = threading.Lock()
+view_cache = {"at": 0, "data": None}
+
+
+def redmine_view_shared(force=False):
+    """Redmine 欄（/api/redmine）と「チケット」欄（/api/tickets）で同じ集計を使い回す（30 秒）。
+    集計は数秒〜十数秒かかるので、ページを開いた直後に両方が同時に来ても1回で済むよう lock で待たせる。"""
+    with view_lock:
+        if not force and view_cache["data"] is not None and time.time() - view_cache["at"] < 30:
+            return view_cache["data"]
+        d = redmine_view(also=set(tickets_reasons()) | set(watch_order()))
+        if "error" not in d:
+            view_cache.update(at=time.time(), data=d)
+        return d
+
+
+def tickets_view(force=False):
+    order = watch_order()
+    reasons = tickets_reasons()
+    rv = redmine_view_shared(force)
+    if "error" in rv:
+        return rv
+    me_id = redmine_my_id()
+    pin = {n: k + 1 for k, n in enumerate(order)}
+    base = {}
+    for i in rv["issues"] + rv.get("today_extra", []) + rv.get("memo_extra", []) + rv.get("related", []):
+        base.setdefault(str(i["id"]), i)
+    picked = {}
+    for i in rv["issues"]:
+        n = str(i["id"])
+        if not i.get("extra") and not i.get("watch"):
+            picked[n] = [{"kind": "assigned", "turn": "me", "text": "担当", "url": ""}]
+        elif i.get("watch"):
+            picked[n] = [{"kind": "watch", "turn": "other", "text": f"ウォッチ（担当: {i.get('assignee') or 'なし'}）", "url": ""}]
+        elif i.get("recent") and not i.get("closed") and i.get("status") not in TICKETS_DROP + TICKETS_DONE \
+                and (me_id is None or i.get("assignee_id") != me_id):
+            picked[n] = [{"kind": "returned", "turn": "other", "text": f"相手に渡し中（担当: {i.get('assignee') or 'なし'}）", "url": ""}]
+    for n, rs in reasons.items():
+        if any(r["turn"] for r in rs) or n in picked:
+            picked[n] = picked.get(n, []) + rs
+    for n in order:
+        picked.setdefault(n, [])
+    hidden = tickets_hidden()
+    keep_hidden, items = {}, []
+    for n, rs in picked.items():
+        i = base.get(n)
+        if not i:
+            continue
+        st = i.get("status", "")
+        if i.get("closed") and st not in TICKETS_DONE or st in TICKETS_DROP or (st in TICKETS_DONE and n not in pin):
+            continue
+        assigned_me = any(r["kind"] == "assigned" for r in rs) or (me_id is not None and i.get("assignee_id") == me_id)
+        turn = "me" if assigned_me or any(r["turn"] == "me" for r in rs) else "other"
+        if not rs:
+            rs = [{"kind": "pinned", "turn": "", "text": f"固定（担当: {i.get('assignee') or 'なし'}）", "url": ""}]
+        sig = turn + "|" + ",".join(sorted({r["kind"] for r in rs}))
+        h = hidden.get(n)
+        is_hidden = bool(h) and not (turn == "me" and h.get("sig") != sig)
+        if is_hidden:
+            keep_hidden[n] = h
+        items.append({**i, "turn": turn, "reasons": rs, "sig": sig, "pin": pin.get(n), "hidden": is_hidden})
+    if keep_hidden != hidden:
+        with tickets_lock:
+            tickets_hidden_save(keep_hidden)
+    return {"fetched_at": rv["fetched_at"], "pr_at": rv.get("pr_at"), "review_at": review_cache["at"], "order": order, "items": items}
+
+
+def tickets_hide(n, sig, on):
+    with tickets_lock:
+        d = tickets_hidden()
+        if on:
+            d[n] = {"sig": sig, "at": time.time()}
+        else:
+            d.pop(n, None)
+        tickets_hidden_save(d)
 
 
 # ---- ヘッダーの「対応中」: tmux の枠のチケットと、レビューを頼まれている PR のチケット。段階と担当（誰の番か）を付ける ----
@@ -3125,7 +3306,7 @@ def today_extra_issues(ids, host, key, cache=None):
         REDMINE_MISSING.difference_update(str(i) for i in found)
     rows = [{"id": i["id"], "subject": i.get("subject", ""), "status": (i.get("status") or {}).get("name", ""),
              "priority": (i.get("priority") or {}).get("name", ""), "updated_on": i.get("updated_on", ""),
-             "assignee": (i.get("assigned_to") or {}).get("name", ""),
+             "assignee": (i.get("assigned_to") or {}).get("name", ""), "assignee_id": (i.get("assigned_to") or {}).get("id"),
              "closed": bool((i.get("status") or {}).get("is_closed")) or bool(i.get("closed_on"))} for i in issues]
     rows += [{"id": int(n), "subject": "（Redmine で見つかりません）", "status": "", "priority": "", "updated_on": "",
               "assignee": "", "closed": False} for n in ids if int(n) not in found and not ok]
@@ -5400,10 +5581,17 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 self.send_json({"error": f"Q&A を読めませんでした: {e}"}, 500)
         elif self.path == "/api/redmine":
-            if self.query.get("refresh", [""])[0] == "1":
+            force = self.query.get("refresh", [""])[0] == "1"
+            if force:
                 redmine_cache["at"] = 0
                 refresh_prs()
-            self.send_json(redmine_view())
+            self.send_json(redmine_view_shared(force))
+        elif self.path == "/api/tickets":
+            force = self.query.get("refresh", [""])[0] == "1"
+            if force:
+                redmine_cache["at"] = 0
+                related_cache["at"] = 0
+            self.send_json(tickets_view(force))
         elif self.path == "/api/watch":
             only = self.query.get("tickets", [""])[0]
             if only:  # 確かめる用: 固定の順を使わず、指定した番号で判定する（記録・通知はしない）
@@ -5500,6 +5688,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "label": label[:LABEL_MAX]})
         if self.path == "/api/model-switch/request":  # 枠の PreToolUse(Skill) hook（model_switch.py）から
             return self.send_json(model_switch_decide(req))
+        if self.path == "/api/tickets/hide":  # 「チケット」欄の ×（on: false で戻す）
+            n = str(req.get("ticket") or "")
+            if not re.fullmatch(r"\d{4,6}", n):
+                return self.send_json({"error": "チケット番号が不正です"}, 400)
+            tickets_hide(n, str(req.get("sig") or ""), req.get("on", True) is not False)
+            return self.send_json({"ok": True})
         if self.path == "/api/watch/remove":  # 監視の行の 🗑（/na-order -番号 と同じ）
             n = str(req.get("ticket") or "")
             if not re.fullmatch(r"\d{4,6}", n):
@@ -5649,6 +5843,8 @@ def main():
     threading.Thread(target=watch_loop, daemon=True).start()
     threading.Thread(target=server_status_loop, daemon=True).start()
     threading.Thread(target=model_switch_loop, daemon=True).start()
+    # 受付の待ち行列（既定 5）を広げる。ページを開いた直後に十数本の要求が同時に来ると、溢れた分が接続リセットになる（2026-12-09）
+    ThreadingHTTPServer.request_queue_size = 64
     httpd = ThreadingHTTPServer((cfg["bind"], cfg["port"]), Handler)
     print(f"dev-dashboard: {cfg['bind']}:{cfg['port']} 許可: {', '.join(cfg['allow_ips'])}", flush=True)
     httpd.serve_forever()
