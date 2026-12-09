@@ -534,6 +534,10 @@ button.np-del:hover { color: var(--bad); border-color: var(--bad); }
 .np-row.del button.np-del { color: var(--accent); }
 .np-row.changed { background: color-mix(in srgb, var(--warn) 10%, var(--card)); }
 .np-row > .np-name { grid-row: 2; grid-column: 2 / -1; }
+/* 1行表示（日報の「2行」を外したとき。2026-12-09 ユーザー「1行か２行がチェックで切替可能に」） */
+#np-body.one .np-row { grid-template-columns: 34px minmax(0, 1fr) 56px 56px 74px minmax(140px, 30%); }
+#np-body.one .np-row > .np-name { grid-row: auto; grid-column: auto; }
+#np-body.one .np-row.sum .np-sum-label { text-align: right; color: inherit; font-weight: 700; }
 .np-pin { color: var(--accent); font-weight: 700; margin-right: 3px; }
 .np-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-name input { width: 100%; }
@@ -567,6 +571,9 @@ button.np-draft { font-size: 10px; padding: 0 4px; line-height: 18px; white-spac
   .np-row > .np-name { grid-column: 2 / -1; grid-row: 3; }
   .np-row.head { display: none; }
   .np-row .np-check { grid-row: 1 / 4; }
+  #np-body.one .np-row { grid-template-columns: 34px 56px 56px 74px minmax(0, 1fr); }
+  #np-body.one .np-row > .np-name { grid-column: 2 / -1; grid-row: auto; }
+  #np-body.one .np-row textarea { grid-row: auto; }
 }
 .rm-sep { margin: 6px -12px 0; padding: 4px 12px; font-size: 12px; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card));
   border-top: 1px solid var(--line); border-left: 4px solid var(--accent); }
@@ -856,6 +863,7 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
       <a href="#" class="back" id="np-back">← 戻る</a>
       <span class="modal-title" id="np-title">日報</span>
       <span class="modal-meta" id="np-meta"></span>
+      <label class="h-hover" title="付けると1件を2行で出す（上に予定・実績・下書き・備考、下にチケット番号と件名）。外すと1行（このブラウザに覚える）"><input type="checkbox" id="np-two">2行</label>
       <label class="h-hover" title="チケット番号にマウスを乗せたときに、詳細の吹き出し（メモ入り）を出す。ヘッダーの「詳細」と同じ設定"><input type="checkbox" id="np-hover" class="hover-sync" checked>詳細</label>
     </div>
     <div class="link-filter links-modal-filter np-bar">
@@ -2627,6 +2635,7 @@ function npRowHtml(r, i) {
   </div>`;
 }
 function npRender() {
+  $("np-body").classList.toggle("one", !npTwo); $("np-two").checked = npTwo;
   $("np-tab-today").classList.toggle("on", np.mode === "today");
   $("np-tab-next").classList.toggle("on", np.mode === "next");
   $("np-date").value = np.date;
@@ -2644,7 +2653,7 @@ function npRender() {
   if (np.slack) { npSlackRender(); return; }
   const idx = np.rows.map((r, i) => [r, i]);
   const rowsOf = (fn) => idx.filter(([r]) => fn(r)).map(([r, i]) => npRowHtml(r, i)).join("");
-  const head = `<div class="np-row head"><span></span><span>予定</span><span>実績</span><span>下書き</span><span>備考</span></div>`;
+  const head = `<div class="np-row head"><span></span>${npTwo ? "" : "<span>業務</span>"}<span>予定</span><span>実績</span><span>下書き</span><span>備考</span></div>`;
   const ts = np.data.timesheet;
   const words = np.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const rm = idx.filter(([r]) => r.group === "rm");
@@ -2670,6 +2679,13 @@ function npRender() {
   ].join("");
   npTotals();
 }
+// 日報の1行・2行の切り替え（このブラウザに覚える。既定は1行。2026-12-09 ユーザー「デフォルトは１行で」）
+var npTwo = (() => { try { return localStorage.getItem("dd_np_one") === "0"; } catch (e) { return false; } })();
+$("np-two").addEventListener("change", (e) => {
+  npTwo = e.target.checked;
+  try { localStorage.setItem("dd_np_one", npTwo ? "0" : "1"); } catch (err) { /* 覚えられなくても今の画面では効く */ }
+  if (np.data && !np.slack) npRender();
+});
 const npFuture = () => !!(np.data && np.date > np.data.today);
 const npCopied = () => np.rows.some((r) => r.group === "copy");
 function npFit(t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight + 2}px`; }
@@ -2682,9 +2698,10 @@ function npTotals() {
   const sumEl = $("np-sum");
   if (sumEl) {
     const draft = on.reduce((a, r) => a + npRound5(r.draft || 0), 0);
-    sumEl.innerHTML = `<span></span><span class="np-sum-v">${npFmt(sum("plan"))}</span><span class="np-sum-v">${npFuture() ? "–" : npFmt(sum("result"))}</span>`
+    const label = `<span class="np-sum-label" title="削除する行を除き、チェックを入れた追加の行を含む（登録したときの合計）">${npTwo ? "← " : ""}合計${adds || dels ? `（登録後・${[adds ? `+${adds}行` : "", dels ? `−${dels}行` : ""].filter(Boolean).join("・")}）` : ""}</span>`;
+    sumEl.innerHTML = `<span></span>${npTwo ? "" : label}<span class="np-sum-v">${npFmt(sum("plan"))}</span><span class="np-sum-v">${npFuture() ? "–" : npFmt(sum("result"))}</span>`
       + `<span class="np-sum-v muted">${draft ? `⏱ ${npFmt(draft)}` : ""}</span>`
-      + `<span class="np-sum-label" title="削除する行を除き、チェックを入れた追加の行を含む（登録したときの合計）">← 合計${adds || dels ? `（登録後・${[adds ? `+${adds}行` : "", dels ? `−${dels}行` : ""].filter(Boolean).join("・")}）` : ""}</span>`;
+      + (npTwo ? label : "<span></span>");
   }
   $("np-total").textContent = `予定 ${npFmt(sum("plan"))}${npFuture() ? "" : `・実績 ${npFmt(sum("result"))}`}${adds ? `・+${adds}` : ""}${dels ? `・−${dels}` : ""}`;
 }
