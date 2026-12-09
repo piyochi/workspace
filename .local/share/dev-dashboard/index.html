@@ -143,6 +143,12 @@ main { padding-bottom: calc(var(--ft-h, 0px) + 24px); }
   border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 10px 12px; font-size: 12px; line-height: 1.5;
   max-height: calc(100vh - 16px); overflow-y: auto; }
 .fc-pop[hidden] { display: none; }
+.fc-pop.pinned { box-shadow: 0 10px 30px rgba(0,0,0,.28); outline: 2px solid var(--accent); }
+.fc-pin-bar { display: flex; align-items: center; gap: 6px; margin: -10px -12px 8px; padding: 4px 8px 4px 12px; background: color-mix(in srgb, var(--accent) 14%, var(--card)); border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; cursor: grab; user-select: none; font-size: 11px; color: var(--muted); }
+.fc-pin-bar.drag { cursor: grabbing; }
+.fc-pin-bar span { flex: 1; min-width: 0; }
+.fc-pin-bar .fc-pin-close { border: 0; background: none; color: var(--muted); font-size: 13px; line-height: 20px; padding: 0 6px; border-radius: 4px; cursor: pointer; }
+.fc-pin-bar .fc-pin-close:hover { background: var(--bg); color: var(--text); }
 /* 吹き出しの中のメモ（「#番号 … -----」のまとまり）。閉じているときは1行目だけ、開くと全部。編集もここで */
 .fc-memo { margin: 6px 0 2px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 .fc-memo > summary { list-style: none; display: flex; gap: 6px; align-items: baseline; cursor: pointer; min-width: 0; }
@@ -1290,13 +1296,15 @@ const fcPopBtnsHtml = (id, subject, url, tail = "") => `<span class="fc-pop-btns
   + `<button type="button" class="rm-send fc-pop-re" data-ticket="${esc(id)}" title="この番号を tmux の枠に送る（/ct-redmine など）">▶</button>`
   + memoBtnHtml({ id, subject })  // ✎ メモに見出しを足す（もうあれば「済」で、押すとメモのその見出しへ移動）
   + (fcPopSelf === "watch" ? "" : watchAddBtnHtml(id))  // ＋監視（監視に入っていなければ）
-  + navBtnsHtml(id, fcPopSelf) + tail + `</span>`;
+  + navBtnsHtml(id, fcPopSelf) + tail
+  + `<button type="button" class="fc-pin-btn fc-pop-re" title="この吹き出しを固定する（上の帯をつかんで動かせる。固定中はほかの番号に乗せても出さない。✕ か Esc で閉じる）">📌</button>` + `</span>`;
 // チップに乗せたら吹き出しを出す。吹き出しの上にマウスを移しても消さない（中のリンクを押せるように）
 let fcPopTimer = 0, fcPopFor = null;
 // Redmine 欄・メモの見出しの分は、乗せたチケットだけサーバーに聞く（サーバーが Redmine 3 分・git 10 分覚える）。ここでも 1 分覚える
 const fcCache = {};
 let fcPopRect = null;  // 最後に吹き出しを出した要素の位置（tmux 欄は毎秒描き直すので、要素が消えても置き直せるように）
 function placeFocusPop(el) {
+  if (fcPinned) return;  // 固定中は動かさない
   const pop = $("fc-pop");
   const r = el && document.contains(el) ? (fcPopRect = el.getBoundingClientRect()) : fcPopRect;
   if (!r) return;
@@ -1309,7 +1317,7 @@ function placeFocusPop(el) {
   pop.style.left = `${left}px`; pop.style.top = `${top}px`;
 }
 function showFocusPop(el) {
-  if (fcMemoEdit) return;  // 吹き出しでメモを直している最中は、ほかの番号に乗せても替えない
+  if (fcMemoEdit || fcPinned) return;  // 吹き出しでメモを直している最中は、ほかの番号に乗せても替えない
   const id = el.dataset.id || el.dataset.fc; if (!id) return;
   // tmux 欄は約1秒ごとに描き直す。待つ間に入れ替わったら、マウスが乗っている同じ番号の要素に出す（無ければ出さない）
   if (!document.contains(el)) { el = document.querySelector(`[data-fc="${CSS.escape(id)}"]:hover`); if (!el) return; }
@@ -1329,7 +1337,7 @@ function showFocusPop(el) {
       fcCache[id] = { at: Date.now(), item: it };
       // tmux 欄は数秒ごとに描き直すので、要素ではなく番号で「まだ同じチケットの吹き出しか」を見る（入れ替わった要素なら位置はそのまま）
       if (fcPopFor && (fcPopFor.dataset.id || fcPopFor.dataset.fc) === id && !pop.hidden && !fcMemoEdit) {
-        pop.innerHTML = focusPopHtml(it, true);
+        pop.innerHTML = focusPopHtml(it, true); fcPinDecorate();
         if (document.contains(fcPopFor)) placeFocusPop(fcPopFor);
         fcProgLoad(id);
       }
@@ -1350,7 +1358,7 @@ async function refetchFocus(id, btn) {
       const k = focusItems.findIndex((x) => x.id === id);
       if (k >= 0) { focusItems[k] = { ...it, last: focusItems[k].last || it.last }; renderFocus(); }
       const el = fcPopFor && document.contains(fcPopFor) ? fcPopFor : document.querySelector(`#focus-list .fc[data-id="${id}"]`);
-      if (el && !$("fc-pop").hidden && !fcMemoEdit) { $("fc-pop").innerHTML = focusPopHtml(it, !el.dataset.id); placeFocusPop(el); fcPopFor = el; }
+      if (el && !$("fc-pop").hidden && !fcMemoEdit) { $("fc-pop").innerHTML = focusPopHtml(it, !el.dataset.id); fcPinDecorate(); placeFocusPop(el); fcPopFor = el; }
     }
   } catch (e) { btn.disabled = false; btn.textContent = "↻ 失敗"; }
 }
@@ -1467,7 +1475,7 @@ $("fc-pop").addEventListener("keydown", (e) => {
   else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); fcMemoAct("save", box); }
 });
 $("fc-pop").addEventListener("click", (e) => { const b = e.target.closest("button.fc-pop-re[data-re]"); if (b) refetchFocus(b.dataset.re, b); });
-const hideFocusPop = () => { clearTimeout(fcPopTimer); fcPopTimer = setTimeout(() => { if (!fcMemoEdit) $("fc-pop").hidden = true; }, 300); };  // 吹き出しへ移るまでの猶予
+const hideFocusPop = () => { clearTimeout(fcPopTimer); if (fcPinned) return; fcPopTimer = setTimeout(() => { if (!fcMemoEdit && !fcPinned) $("fc-pop").hidden = true; }, 300); };  // 吹き出しへ移るまでの猶予
 // 対応中のチップ（.fc）と、Redmine 欄の件名・メモの見出し（[data-fc]）。少し止めてから出す（通り過ぎただけで取りに行かない）
 let fcHoverTimer = 0;
 // ヘッダーの「詳細」を外すと、マウスを乗せても詳細の吹き出しを出さない（2026-12-09 ユーザー指定。このブラウザに覚える）
@@ -1478,10 +1486,10 @@ document.querySelectorAll(".hover-sync").forEach((c) => c.addEventListener("chan
   fcHoverOff = !e.target.checked;
   document.querySelectorAll(".hover-sync").forEach((x) => { x.checked = e.target.checked; });
   try { localStorage.setItem("dd_hover_off", fcHoverOff ? "1" : "0"); } catch (err) { /* 覚えられなくても今の画面では効く */ }
-  if (fcHoverOff && !fcMemoEdit) $("fc-pop").hidden = true;
+  if (fcHoverOff && !fcMemoEdit && !fcPinned) $("fc-pop").hidden = true;
 }));
 document.addEventListener("mouseover", (e) => {
-  if (fcHoverOff) return;
+  if (fcHoverOff || fcPinned) return;  // 固定中はほかの番号に乗せても出さない
   const c = e.target.closest && e.target.closest("#focus-list .fc, [data-fc]"); if (!c) return;
   if (c === fcPopFor && !$("fc-pop").hidden) { clearTimeout(fcPopTimer); return; }
   clearTimeout(fcHoverTimer);
@@ -1495,7 +1503,41 @@ $("fc-pop").addEventListener("mouseenter", () => clearTimeout(fcPopTimer));
 // 「他 N 件」を開閉したら高さが変わるので、画面に収まる位置に置き直す（toggle は泡立たないので capture で拾う）
 $("fc-pop").addEventListener("toggle", () => placeFocusPop(fcPopFor), true);
 $("fc-pop").addEventListener("mouseleave", hideFocusPop);
-window.addEventListener("scroll", () => { if (!fcMemoEdit) $("fc-pop").hidden = true; else placeFocusPop(fcPopFor); }, { passive: true });
+window.addEventListener("scroll", () => { if (fcPinned) return; if (!fcMemoEdit) $("fc-pop").hidden = true; else placeFocusPop(fcPopFor); }, { passive: true });
+// ---- 吹き出しの固定（2026-12-09 ユーザー「コピペするときにマウス外した瞬間に消える。固定化できると嬉しい（上の帯をクリックで移動可能に）。開いてる間はマウスを乗せても詳細がでないように」）----
+// 📌 で固定すると、上に帯が付き、帯をつかんで動かせる。固定中は閉じず、ほかの番号に乗せても出さない。✕ か Esc で閉じる
+var fcPinned = false;
+function fcPinDecorate() {
+  const pop = $("fc-pop");
+  pop.classList.toggle("pinned", fcPinned);
+  if (!fcPinned || pop.querySelector(".fc-pin-bar")) return;
+  pop.insertAdjacentHTML("afterbegin", `<div class="fc-pin-bar" title="つかんで動かせます"><span>📌 固定中（帯をつかんで移動）</span><button type="button" class="fc-pin-close" title="閉じる（Esc）">✕</button></div>`);
+  pop.querySelectorAll(".fc-pin-btn").forEach((b) => { b.hidden = true; });
+}
+function fcPin(on) {
+  fcPinned = on; clearTimeout(fcPopTimer); clearTimeout(fcHoverTimer);
+  const pop = $("fc-pop");
+  if (on) { fcPinDecorate(); return; }
+  pop.classList.remove("pinned"); pop.querySelector(".fc-pin-bar")?.remove();
+  if (!fcMemoEdit) pop.hidden = true;
+}
+$("fc-pop").addEventListener("click", (e) => {
+  if (e.target.closest(".fc-pin-btn")) { e.stopPropagation(); fcPin(true); return; }
+  if (e.target.closest(".fc-pin-close")) { e.stopPropagation(); fcPin(false); }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && fcPinned && !fcMemoEdit) fcPin(false); });
+$("fc-pop").addEventListener("mousedown", (e) => {
+  const bar = e.target.closest(".fc-pin-bar"); if (!bar || e.target.closest("button") || e.button !== 0) return;
+  e.preventDefault();
+  const pop = $("fc-pop"), r = pop.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  const move = (ev) => {
+    const left = Math.max(0, Math.min(ev.clientX - dx, window.innerWidth - 60)), top = Math.max(0, Math.min(ev.clientY - dy, window.innerHeight - 30));
+    pop.style.left = `${left}px`; pop.style.top = `${top}px`;
+  };
+  const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); bar.classList.remove("drag"); };
+  bar.classList.add("drag");
+  document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+});
 let focusOpen = (() => { try { return localStorage.getItem("dd_focus_open") === "1"; } catch (e) { return false; } })();
 // 1 行目に収まらないチップの数を数えて ▸ を出す（開いているときは ▴ たたむ）
 function fitFocus() {
@@ -1601,7 +1643,7 @@ function jumpWatch(id) {
 // メモへは ✎→「済」で移動できるので、メモ行きのボタンは置かない。Redmine は横に長いので ☰（一覧）の記号にする
 const NAV_LABEL = { watch: "監視", memo: "メモ", redmine: "☰" };
 const NAV_NAME = { watch: "監視", memo: "メモ", redmine: "Redmine" };
-const navBtnsHtml = (id, self) => ["watch", "redmine"].filter((k) => k !== self)
+const navBtnsHtml = (id, self) => ["memo", "watch", "redmine"].filter((k) => k !== self)
   .map((k) => `<button class="nav-to" data-to="${k}" data-n="${id}" title="${NAV_NAME[k]}のこのチケットへ移動"${navHas(k, id) ? "" : " hidden"}>${NAV_LABEL[k]}</button>`).join("");
 const navHas = (k, id) => k === "watch" ? watchHas(id) : k === "redmine" ? rmHas(id) : !!(window.__memoHas && window.__memoHas(String(id)));
 function syncNavBtns() {
