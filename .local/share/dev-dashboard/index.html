@@ -145,7 +145,7 @@ main { padding-bottom: calc(var(--ft-h, 0px) + 24px); }
 .fc-pop[hidden] { display: none; }
 .fc-pop.pinned { box-shadow: 0 10px 30px rgba(0,0,0,.28); outline: 2px solid var(--accent); }
 /* 固定中は画面の大きさに合わせて上限を決める（高さは画面の 55%・幅は画面の 40% + 40px。JS の fcPinFit が下端を超えないよう詰める）。帯は sticky で中をスクロールしても残す */
-.fc-pop.pinned { width: clamp(360px, calc(40vw + 40px), 680px); max-width: calc(100vw - 24px); max-height: max(240px, 55vh); }
+.fc-pop.pinned { resize: both; min-width: 300px; min-height: 120px; /* 右下の角をつかんで縦横の大きさを変えられる（fcPinSize に覚える） */ width: clamp(460px, calc(40vw + 40px), 680px); /* 乗せたとき（460px）より狭くしない */ max-width: calc(100vw - 24px); max-height: max(240px, 55vh); }
 .fc-pop.pinned .fc-memo-body { max-height: 30vh; }
 .fc-pop.pinned .fc-memo-ta { max-height: 30vh; }
 .fc-pin-bar { position: sticky; top: -10px; z-index: 2; display: flex; align-items: center; gap: 6px; margin: -10px -12px 8px; padding: 4px 8px 4px 12px; background: color-mix(in srgb, var(--accent) 14%, var(--card)); border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; cursor: grab; user-select: none; font-size: 11px; color: var(--muted); }
@@ -1517,6 +1517,7 @@ function fcPinDecorate() {
   pop.classList.toggle("pinned", fcPinned);
   if (!fcPinned) return;
   if (pop.querySelector(".fc-pin-bar")) { fcPinFit(); return; }
+  fcPinSizeApply();
   pop.insertAdjacentHTML("afterbegin", `<div class="fc-pin-bar" title="つかんで動かせます"><span>📌 固定中（帯をつかんで移動）</span><button type="button" class="fc-pin-close" title="閉じる（Esc）">✕</button></div>`);
   pop.querySelectorAll(".fc-pin-btn").forEach((b) => { b.hidden = true; });
   fcPinFit();
@@ -1525,7 +1526,8 @@ function fcPinDecorate() {
 function fcPinFit() {
   const pop = $("fc-pop"); if (!fcPinned || pop.hidden) return;
   pop.style.maxHeight = "";
-  const cap = Math.max(240, Math.round(window.innerHeight * 0.55));
+  // 大きさを自分で変えたとき（高さが入っている）は 55% の上限を外し、画面の下端までにする
+  const cap = pop.style.height ? window.innerHeight - 16 : Math.max(240, Math.round(window.innerHeight * 0.55));
   let r = pop.getBoundingClientRect();
   const left = Math.max(8, Math.min(r.left, window.innerWidth - r.width - 8));
   const top = Math.max(8, Math.min(r.top, window.innerHeight - Math.min(r.height, cap) - 8));
@@ -1533,11 +1535,32 @@ function fcPinFit() {
   pop.style.maxHeight = `${Math.max(160, Math.min(cap, window.innerHeight - top - 8))}px`;
 }
 window.addEventListener("resize", fcPinFit);
+// ---- 固定中の大きさの変更（2026-12-10 ユーザー「縦横マウスドラッグで広くできる？大きさ変えられると嬉しい」）----
+// CSS の resize: both で右下の角をつかんで変える。変えた大きさはこのブラウザに覚え、次に固定したときも同じ大きさで出す
+function fcPinSizeApply() {
+  const pop = $("fc-pop");
+  let z = null; try { z = JSON.parse(localStorage.getItem("dd_fc_pin_size") || "null"); } catch (_) {}
+  if (z && z.w > 0 && z.h > 0) { pop.style.width = `${Math.min(z.w, window.innerWidth - 24)}px`; pop.style.height = `${Math.min(z.h, window.innerHeight - 16)}px`; }
+}
+// 角をつかんだ瞬間に高さの上限を下端までに広げる（そのままだと 55% の上限で止まる）
+$("fc-pop").addEventListener("mousedown", (e) => {
+  const pop = $("fc-pop"); if (!fcPinned) return;
+  const r = pop.getBoundingClientRect();
+  if (e.clientX < r.right - 18 || e.clientY < r.bottom - 18) return;
+  pop.style.maxHeight = `${Math.max(160, window.innerHeight - r.top - 8)}px`;
+  const up = () => {
+    window.removeEventListener("mouseup", up);
+    const q = pop.getBoundingClientRect();
+    if (pop.style.width || pop.style.height) { try { localStorage.setItem("dd_fc_pin_size", JSON.stringify({ w: Math.round(q.width), h: Math.round(q.height) })); } catch (_) {} pop.style.height = `${Math.round(q.height)}px`; }
+    fcPinFit();
+  };
+  window.addEventListener("mouseup", up);
+});
 function fcPin(on) {
   fcPinned = on; clearTimeout(fcPopTimer); clearTimeout(fcHoverTimer);
   const pop = $("fc-pop");
   if (on) { fcPinDecorate(); return; }
-  pop.classList.remove("pinned"); pop.querySelector(".fc-pin-bar")?.remove(); pop.style.maxHeight = "";
+  pop.classList.remove("pinned"); pop.querySelector(".fc-pin-bar")?.remove(); pop.style.maxHeight = ""; pop.style.width = ""; pop.style.height = "";
   if (!fcMemoEdit) pop.hidden = true;
 }
 $("fc-pop").addEventListener("click", (e) => {
