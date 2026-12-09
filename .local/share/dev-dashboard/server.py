@@ -2207,6 +2207,8 @@ def ticket_places():
                     remotes[ref[len("refs/remotes/origin/"):]] = sha
             current = branch_of(path)
             for b, sha in heads.items():
+                if b.startswith("tmp/"):  # 変異検査・CI 用の一時ブランチは出さない（2026-12-09 ユーザー「tmpは不要なので、載せないで」）
+                    continue
                 for n in set(TICKET.findall(b)):
                     entry = {"env": env, "repo": repo, "branch": b, "current": b == current, "ts": ts.get(b, 0)}
                     if not b.startswith("backup/"):  # 退避用は push しない前提なので調べない
@@ -2582,10 +2584,18 @@ def tickets_view(force=False):
             rs = [{"kind": "pinned", "turn": "", "text": f"固定（担当: {i.get('assignee') or 'なし'}）", "url": ""}]
         sig = turn + "|" + ",".join(sorted({r["kind"] for r in rs}))
         h = hidden.get(n)
-        is_hidden = bool(h) and not (turn == "me" and h.get("sig") != sig)
+        # × で隠したものを戻すのは、担当が自分で、隠したときから状況が変わったときだけ。
+        # 担当が他の人なら、PR のレビュー依頼などで自分の番になっても戻さない（2026-12-09 ユーザー「×押したのに復活してる。自分担当なら分かるけど他なら拾わないで」）
+        is_hidden = bool(h) and not (assigned_me and h.get("sig") != sig)
         if is_hidden:
             keep_hidden[n] = h
         items.append({**i, "turn": turn, "reasons": rs, "sig": sig, "pin": pin.get(n), "hidden": is_hidden})
+    # 今回の一覧に入らなかった番号の記録は消さない（サーバーの起動直後で PR の情報がまだ無いときなどに一度外れ、
+    # 記録が消えて次に戻ってくる。2026-12-09）。60 日たったものだけ忘れる
+    shown = {str(x.get("id")) for x in items}
+    for n, h in hidden.items():
+        if n not in shown and time.time() - (h.get("at") or 0) < 60 * 86400:
+            keep_hidden[n] = h
     if keep_hidden != hidden:
         with tickets_lock:
             tickets_hidden_save(keep_hidden)
