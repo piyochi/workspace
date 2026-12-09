@@ -136,6 +136,9 @@
   - 見る: **`/na-server-status`**（hook の文。使用中・経過時間・最後の wait・譲るまでの残り・順番待ち・各環境のサーバー・直近6件の記録・枠の番号と状態。`/na-server-status release 番号` で使用中・順番待ちから外す。2026-11-26〜）・`hub_docker.py status`・監視欄の先頭・/na-watch の2行目。状態は `hub/docker.json`・`docker.lock`（copy の対象外）
 - 開発ダッシュボードのメモを hub から触る: **`/na-memo`**（2026-12-08〜。hook の文。会話を消費しない。本体 `hub/bin/hub_memo.py`、ダッシュボードの /api/memo を通す）
   - `/na-memo`（見出しの一覧）・`/na-memo #番号`（そのまとまりを表示）・`/na-memo #番号 本文`（1行足す。見出しが無ければ「#番号: 件名 -----」をチケットの見出しの一番上に作る）・`/na-memo 見出し: 本文`（無ければいちばん下に作る）・`/na-memo 本文`（先頭の見出しに足す）・`/na-memo del #番号|見出し: 文字`（1行に決まるときだけ消す）・`/na-memo drop #番号|見出し:`（見出しごと消し、中身を画面に出す）
+- 枠の Claude の報告をチケットごとに見る: **`/na-progress`**（2026-12-09〜。hook の文。会話を消費しない。本体 `hub/bin/hub_progress.py`）
+  - 記録は `hub/progress/<番号>.md`。個人の `~/.claude/settings.json` の Stop hook（`hub_progress.py hook`）が、Claude が返事を終えるたびに最後の文章を、枠のチケット（@ai_label の「#番号」→ 無ければ feature/番号）のファイルに足す。同じ枠・同じ会話が続けて書いたときは最新の1件に置き換え、1チケット30件まで。~/www/ticket_v2* の外・チケットが分からない枠（hub）・Codex は残さない
+  - `/na-progress`（固定の順で各チケットの最新の1行目）・`/na-progress 番号`（最近5件）・`/na-progress 番号 all`（全件）。開発ダッシュボードの #番号の吹き出しにも「進捗」として出る
   - 開いている画面と書き込みがぶつかったら（409）、読み直して1回だけやり直す
 - Claude の枠（奇数枠）への依頼の送付と完了待ち（2026-11-25 決定: hub が送るのは Claude の枠だけ）
   - **ユーザーが送るときは `/na-to <枠番号> <指示>`**（例: `/na-to 3 /ct-redmine 14926`）。hook が送信してプロンプトを止めるので、hub の Claude は動かず hub の会話を消費しない。結果は「UserPromptSubmit operation blocked by hook: na-to ✅ 送信しました …」と画面に出る（"blocked" は正常）。`/na-to 3 /ct-` のように途中で `/` を打つと候補が出る（途中の `/ct-…` は hub では実行されず、文字として送り先に届く）。**処理中の枠にも送れる**（Claude Code は処理中の入力を今の処理の途中で読む。2026-11-25〜）。送らないのは確認待ち（確認の画面に文字を打つと選択肢を選んでしまう）・入力欄に未送信の文字がある・未起動・本番系の枠。自動の依頼（`/na-next`・`/na-go`・autopilot）は先に `/model`・`/effort` を送るので、これまでどおり入力待ちが3秒続くときだけ送る

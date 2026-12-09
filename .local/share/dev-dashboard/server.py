@@ -12,6 +12,7 @@
   GET  /api/redmine  … 自分担当の未完了チケット（5分キャッシュ、refresh=1 で取り直し）と、各チケットの枠・ブランチ・issue docs、
                        今日（朝 4:00 以降）の作業（today）と、今日作業した担当外・完了済みのチケット（today_extra）
   GET  /api/watch    … hub の監視（/na-order で固定したチケットの枠・段階・状態。refresh=1 でその場で判定、tickets=番号… で確かめる）
+  GET  /api/progress?ticket=番号 … 枠の Claude の報告（hub の progress/<番号>.md。新しい順に5件）
   POST /api/watch/add … 監視に1件足す（{"ticket": 番号, "pos": 順位（任意）}。/na-order 番号 [順位] と同じ。order.json の末尾か順位の位置）
   POST /api/redmine/key … Redmine の API キーを登録（{"key": 新しいキー}。/users/current.json で確かめてから ~/.zshrc の export の行と tmux の全体の環境変数を書き換え、接続確認の結果を返す。キーは応答に出さない）
   POST /api/redmine/key/age … 登録からの日数（cache/redmine_key.json。30 日で交換を 1 日 1 回 Slack DM と tmux で知らせる）
@@ -2553,6 +2554,11 @@ def tickets_view(force=False):
             picked[n] = [{"kind": "assigned", "turn": "me", "text": "担当", "url": ""}]
         elif i.get("watch"):
             picked[n] = [{"kind": "watch", "turn": "other", "text": f"ウォッチ（担当: {i.get('assignee') or 'なし'}）", "url": ""}]
+        elif me_id is not None and i.get("assignee_id") == me_id and not i.get("closed") \
+                and i.get("status") not in TICKETS_DROP + TICKETS_DONE:
+            # 担当が自分でも、担当の一覧（REDMINE_OPEN の4つ）に無いステータス（テスティングへアップ・ステージングアップ依頼などの新しいもの）は
+            # extra 扱いで来る。ここで拾わないと一覧から消える（2026-12-09 ユーザー「15203がチケットから消えた」）
+            picked[n] = [{"kind": "assigned", "turn": "me", "text": f"担当（{i.get('status') or ''}）", "url": ""}]
         elif i.get("recent") and not i.get("closed") and i.get("status") not in TICKETS_DROP + TICKETS_DONE \
                 and (me_id is None or i.get("assignee_id") != me_id):
             picked[n] = [{"kind": "returned", "turn": "other", "text": f"相手に渡し中（担当: {i.get('assignee') or 'なし'}）", "url": ""}]
@@ -3975,7 +3981,93 @@ def watch_item(n, f, slots):
             "review": {"kind": ball.get("kind"), "label": ball.get("label"), "why": ball.get("why"), "urls": rv_urls} if review else None,
             "last": ev(last), "last_flow": ev(last_flow),
             "ball": ball, "prs": [{"repo": p.get("repo"), "number": p.get("number"), "state": p.get("state"), "url": p.get("url"),
-                                    "decision": p.get("decision")} for p in f.get("prs") or []]}
+                                    "decision": p.get("decision"), "cr": cr_count(p.get("repo"), p.get("number"))} for p in f.get("prs") or []]}
+
+
+# ---- 修正依頼の回数と、同じ領域の並行の照合（2026-12-09 ユーザー「戻りすぎ」。点検表 ~/.local/share/ticket-v2/review-patterns.md）----
+CR_TTL = 900  # 15分キャッシュ（GitHub API は全枠で 5000/時を共有）
+cr_cache = {}  # (repo, number) -> (取得時刻, 回数)
+
+
+def cr_count(repo, number):
+    """PR の CHANGES_REQUESTED の回数。取れないときは前回の値（無ければ None）"""
+    if not repo or not number:
+        return None
+    k, now = (repo, number), time.time()
+    hit = cr_cache.get(k)
+    if hit and now - hit[0] < CR_TTL:
+        return hit[1]
+    gh = shutil.which("gh") or "/opt/homebrew/bin/gh"
+    try:
+        out = subprocess.run([gh, "api", f"repos/{GH_OWNER}/{repo}/pulls/{number}/reviews", "--paginate",
+                              "--jq", '[.[]|select(.state=="CHANGES_REQUESTED")]|length'],
+                             capture_output=True, text=True, timeout=20)
+        val = sum(int(x) for x in out.stdout.split()) if out.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        val = None
+    if val is None:
+        return hit[1] if hit else None
+    cr_cache[k] = (now, val)
+    return val
+
+
+# 決済・カート・座席の領域（パスの一部。小文字で照合）。app/・lib/ の下だけを見る（spec・docs は数えない）
+AREA_WORDS = re.compile(r"cart|smbc|payment|reservation|seat|lottery")
+AREA_TTL = 300
+area_cache = {"at": 0, "prs": []}  # 自分の開いている PR: [{"repo","number","branch","files"}]
+
+
+def my_open_pr_files():
+    """自分の開いている PR とその変更ファイル（5分キャッシュ）"""
+    now = time.time()
+    if now - area_cache["at"] < AREA_TTL:
+        return area_cache["prs"]
+    gh = shutil.which("gh") or "/opt/homebrew/bin/gh"
+    rows = []
+    for repo in REPO_NAMES:
+        try:
+            out = subprocess.run([gh, "pr", "list", "-R", f"{GH_OWNER}/{repo}", "--author", "@me", "--state", "open",
+                                  "--json", "number,headRefName,files", "--limit", "50"], capture_output=True, text=True, timeout=30)
+            for r in json.loads(out.stdout) if out.returncode == 0 else []:
+                rows.append({"repo": repo, "number": r["number"], "branch": r.get("headRefName", ""),
+                             "files": [f.get("path", "") for f in r.get("files") or []]})
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return area_cache["prs"]
+    area_cache.update(at=now, prs=rows)
+    return rows
+
+
+def area_files(paths):
+    return {p for p in paths if p.startswith(("app/", "lib/")) and AREA_WORDS.search(p.lower())}
+
+
+def area_overlap(n):
+    """チケット n の feature ブランチの変更ファイルと、ほかのチケットの自分の開いている PR が、決済・カート・座席の領域で
+    重なっていれば説明の文を返す（重なりなし・ブランチなしは ""）。hub の release の clone で照合する"""
+    mine = {}
+    for repo in REPO_NAMES:
+        root = os.path.join(HUB_DIR, repo)
+        try:
+            subprocess.run(["git", "-C", root, "fetch", "-q", "origin", f"feature/{n}", "release"], capture_output=True, timeout=60)
+            out = subprocess.run(["git", "-C", root, "diff", "--name-only", f"origin/release...origin/feature/{n}"],
+                                 capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if out.returncode == 0:
+            mine[repo] = area_files(out.stdout.split())
+    if not any(mine.values()):
+        return ""
+    hits = []
+    for pr in my_open_pr_files():
+        if pr["branch"] == f"feature/{n}" or not mine.get(pr["repo"]):
+            continue
+        same = sorted(mine[pr["repo"]] & area_files(pr["files"]))
+        if same:
+            hits.append(f"{pr['repo']}#{pr['number']}（{pr['branch']}）: " + "・".join(same[:4]) + (f" ほか{len(same) - 4}件" if len(same) > 4 else ""))
+    if not hits:
+        return ""
+    return ("決済・カート・座席の領域で、開いている自分の PR と同じファイルを触っています（同じ領域は1本ずつ。"
+            "先の PR のマージ後に rebase して始める）: " + " ／ ".join(hits) + "。承知で送るなら overlap を付けてください")
 
 
 def watch_build(order=None):
@@ -5549,6 +5641,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(sys_usage())
         elif self.path == "/api/memo":
             self.send_json(memo_read())
+        elif self.path == "/api/progress":  # 枠の Claude の報告（hub の progress/<番号>.md。2026-12-09 ユーザー「進捗報告をチケットマウスオーバーにも」）
+            n = re.sub(r"\D", "", self.query.get("ticket", [""])[0])[:6]
+            try:
+                hub_bin = os.path.expanduser("~/.local/share/ticket-v2/hub/bin")
+                if hub_bin not in sys.path:
+                    sys.path.insert(0, hub_bin)
+                import hub_progress
+                items = list(reversed(hub_progress.load(n)))[:5] if n else []
+            except Exception as e:
+                return self.send_json({"error": f"{type(e).__name__}: {e}", "items": []})
+            self.send_json({"id": n, "items": items})
         elif self.path == "/api/pane":
             try:
                 n = int(self.query.get("slot", ["0"])[0])
@@ -5724,6 +5827,10 @@ class Handler(BaseHTTPRequestHandler):
             n, slot, pre = watch_target(req)
             if n is None:
                 return self.send_json({"ok": False, "msg": pre})
+            if not req.get("overlap"):
+                ov = area_overlap(n)
+                if ov:
+                    return self.send_json({"ok": False, "msg": pre + ov})
             mo = model_opts(req)
             if isinstance(mo, str):
                 return self.send_json({"ok": False, "msg": mo})
@@ -5734,6 +5841,10 @@ class Handler(BaseHTTPRequestHandler):
             n, slot, pre = watch_target(req)
             if n is None:
                 return self.send_json({"ok": False, "msg": pre})
+            if not req.get("overlap"):
+                ov = area_overlap(n)
+                if ov:
+                    return self.send_json({"ok": False, "msg": pre + ov})
             mo = model_opts(req)
             if isinstance(mo, str):
                 return self.send_json({"ok": False, "msg": mo})
