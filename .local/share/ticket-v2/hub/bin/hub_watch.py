@@ -11,7 +11,7 @@
   印: ✓ 済み / ▶ 実行中・途中 / ? 質問中 / ✗ 記録なし（後の段階が先に動いた） / ・ 未実行（() は省略可の段階）
 
 使い方: python3 hub_watch.py [--refresh|refresh] [--json]
-      python3 hub_watch.py --next 番号|枠 [枠] [sweep] [scope] [fix|new] [model=…] [effort=…] [dry] [補足の指示…]   … /na-next（止まっている所から次のスキルを頼み、以後は自動で頼む）
+      python3 hub_watch.py --next 番号|枠 [枠] [sweep] [scope] [fix|new] [model=…] [effort=…] [dry] [overlap] [補足の指示…]   … /na-next（止まっている所から次のスキルを頼み、以後は自動で頼む）
       python3 hub_watch.py --go 番号|枠 [枠] [fix|new] [--branch 名前] [force] [model=…] [effort=…] [dry] [補足の指示…] … /na-go（ct-ship-loop を頼み、終わったら ct-finish を自動で頼む。fix は ct-fix-loop）
   fix・new: 流れを選ぶ（fix = 不具合・負荷の流れ。ct-analyze の後の知らせに推奨が出る）
   モデルと思考の深さは送るスキルからダッシュボードが選ぶ（server.py の MODEL_TABLE）。model=・effort= はその1回だけ上書きする
@@ -69,7 +69,7 @@ def item_block(i, d, k=None):
     if i.get("pr_turn"):
         row("PR", "pr-turn " + ("済み" if i["pr_turn"]["result"] == "done" else "途中"))
     for p in i.get("prs") or []:
-        row("PR", f"{p.get('repo', '')}#{p.get('number')} {p.get('state', '')}")
+        row("PR", f"{p.get('repo', '')}#{p.get('number')} {p.get('state', '')}" + (f"・修正依頼 {p['cr']}回" if p.get("cr") else ""))
     if i.get("review"):
         row("依頼", i["review"]["label"])
     a = (d.get("auto") or {}).get(i["id"])
@@ -151,7 +151,7 @@ def split_note(args, words):
 def next_cmd(args):
     """/na-next 番号 [枠] [sweep] [scope] [prod|noprod] [model=…] [effort=…] [dry] [補足の指示…]
     prod・noprod: ct-analyze に本番の DB・Redis・ログの精査を含めるか（本番の問題と自動で判断したチケットは、最初の1回だけ聞いて止まる）"""
-    args, note = split_note(args, ("sweep", "scope", "dry", "prod", "noprod", "fix", "new"))
+    args, note = split_note(args, ("sweep", "scope", "dry", "prod", "noprod", "fix", "new", "overlap"))
     opt, args = model_args(args)
     nums = [a for a in args if re.fullmatch(r"#?\d+", a)]
     tickets = [a.lstrip("#") for a in nums if len(a.lstrip("#")) >= 4]
@@ -161,13 +161,13 @@ def next_cmd(args):
     r = dash_post("/api/watch/next", {"ticket": tickets[0] if tickets else None, "slot": slots[0] if slots else None,
                                      "sweep": "sweep" in args, "scope": "scope" in args, "dry": "dry" in args, "note": note,
                                      "prod": True if "prod" in args else (False if "noprod" in args else None),
-                                     "flow": "fix" if "fix" in args else ("new" if "new" in args else None), **opt})
+                                     "flow": "fix" if "fix" in args else ("new" if "new" in args else None), "overlap": "overlap" in args, **opt})
     return r.get("msg") if r.get("ok") else f"⛔ 送っていません: {r.get('msg') or r.get('error')}"
 
 
 def go_cmd(args):
     """/na-go 番号 [枠] [--branch 名前|branch=名前] [force] [model=…] [effort=…] [dry] [補足の指示…]"""
-    args, note = split_note(args, ("force", "dry", "fix", "new"))
+    args, note = split_note(args, ("force", "dry", "fix", "new", "overlap"))
     opt, args = model_args(args)
     branch, rest = "", []
     it = iter(args)
@@ -185,7 +185,7 @@ def go_cmd(args):
         return "⛔ 書き方: /na-go 番号 [枠] [--branch 名前] [force]・/na-go 枠（その枠の作業中のチケット）（例: /na-go 14926・/na-go 14926 5 --branch feature/14926_2）"
     r = dash_post("/api/watch/go", {"ticket": tickets[0] if tickets else None, "slot": slots[0] if slots else None, "branch": branch,
                                    "force": "force" in rest, "dry": "dry" in rest, "note": note,
-                                   "flow": "fix" if "fix" in rest else ("new" if "new" in rest else None), **opt})
+                                   "flow": "fix" if "fix" in rest else ("new" if "new" in rest else None), "overlap": "overlap" in rest, **opt})
     return r.get("msg") if r.get("ok") else f"⛔ 送っていません: {r.get('msg') or r.get('error')}"
 
 

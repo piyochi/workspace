@@ -160,3 +160,9 @@
 
 - 開発ダッシュボードに hub を表示するか（今は環境1〜6だけ。hub は環境ではないので登録していない）
 - ~~12枠の状態をまとめて出す hub 専用のコマンド・スキルを作るか~~ → 2026-11-25 `hub/bin/hub_status.py` を作成。スキル化はしない（個人用で hub でしか使わず、スキルにするとチーム共有リポへのコミットと全環境への配布になるため。README に書けば hub の Claude は起動時に読む）
+
+## 同じ領域の並行の照合と修正依頼の回数（2026-12-09）
+
+- `/na-next`・`/na-go` は、送る前にダッシュボード（server.py の `area_overlap`）が、送るチケットの `feature/<番号>` の変更ファイルと、自分の開いているほかの PR の変更ファイルを照合する。決済・カート・座席の領域（app/・lib/ の下でパスに cart・smbc・payment・reservation・seat・lottery を含む）で重なれば ⛔ で止め、重なった PR とファイルを出す。承知で送るときは `overlap` を付ける。feature ブランチが無いチケットは照合しない。PR の一覧は5分キャッシュ
+- 修正依頼（CHANGES_REQUESTED）の回数を PR ごとに取り（15分キャッシュ・server.py の `cr_count`）、watch.json の `prs[].cr` に入れる。/na-watch・ポップアップ（2回以上は赤）・hub_slots・ダッシュボードの監視欄・/na-progress の一覧に「修正依頼 N 回」を出す
+- 背景: ユーザー「戻りすぎ」。点検表は `~/.local/share/ticket-v2/review-patterns.md`、枠側の決まりは個人の CLAUDE.md「PR を出す前の確かめと、戻りへの対応」と `~/.codex/AGENTS.md`、hub の扱いはメモリ feedback_hub_done_gate.md

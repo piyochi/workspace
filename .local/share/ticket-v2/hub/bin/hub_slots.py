@@ -157,7 +157,8 @@ def main(argv):
                     out.append(f"    流れの段階（決まった流れのスキルだけで判定。枠で直接進めた作業は入らない）: {i.get('stage') or '-'}・{i.get('state_label', '')}")
                     for pr in i.get("prs") or []:
                         live = pr_live(pr["url"]) if pr.get("url") else None
-                        out.append(f"    PR {pr.get('repo', '')}#{pr.get('number')}: {live or pr.get('state', '') + '（ダッシュボードの取得分）'}")
+                        out.append(f"    PR {pr.get('repo', '')}#{pr.get('number')}: {live or pr.get('state', '') + '（ダッシュボードの取得分）'}"
+                                   + (f"・修正依頼 {pr['cr']}回" if pr.get("cr") else ""))
                 fx = fix_state(t)
                 if fx:
                     w = {"codex": "Codex の返事待ち", "docker": "開発用サーバーの順番待ち", "user": "あなたの確認待ち"}.get(fx.get("waiting"), "")

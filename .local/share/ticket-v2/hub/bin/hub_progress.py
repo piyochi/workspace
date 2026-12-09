@@ -199,14 +199,25 @@ def _order():
         return []
 
 
+def _cr():
+    """watch.json から、チケットごとの修正依頼の回数（PR の合計）。2026-12-09"""
+    try:
+        with open(os.path.join(HUB, "watch.json"), encoding="utf-8") as f:
+            items = json.load(f).get("items", [])
+    except Exception:
+        return {}
+    return {str(i["id"]): sum(p.get("cr") or 0 for p in i.get("prs") or []) for i in items}
+
+
 def run(args):
     if not args:
         order = _order()
+        crs = _cr()
         have = {f[:-3] for f in os.listdir(DIR) if f.endswith(".md")} if os.path.isdir(DIR) else set()
         rows = []
         for k, n in enumerate(order, 1):
             es = load(n)
-            rows.append(f"{k}. #{n} " + (f"{es[-1]['head']}\n   {_first_line(es[-1]['body'])}" if es else "（報告なし）"))
+            rows.append(f"{k}. #{n} " + (f"修正依頼 {crs[n]}回・" if crs.get(n) else "") + (f"{es[-1]['head']}\n   {_first_line(es[-1]['body'])}" if es else "（報告なし）"))
         rest = sorted((n for n in have if n not in order), key=lambda n: -max((int(e.get("ts", 0)) for e in load(n)), default=0))
         for n in rest[:10]:
             es = load(n)

@@ -122,7 +122,8 @@ def ticket_card(i, d, w, num=None):
     if i.get("phase"):
         info.append(c("gray", "実装 ") + f"フェーズ {i['phase']['done']}/{i['phase']['total']}")
     for p in i.get("prs") or []:
-        info.append(c("gray", "PR ") + f"{p.get('repo', '')}#{p.get('number')} {p.get('state', '')}")
+        info.append(c("gray", "PR ") + f"{p.get('repo', '')}#{p.get('number')} {p.get('state', '')}"
+                    + (c("red" if p["cr"] >= 2 else "yellow", f" 修正依頼 {p['cr']}回") if p.get("cr") else ""))
     if i.get("pr_turn"):
         info.append(c("gray", "pr-turn ") + ("済み" if i["pr_turn"]["result"] == "done" else "途中"))
     if i.get("review"):
