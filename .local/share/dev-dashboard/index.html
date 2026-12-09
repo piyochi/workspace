@@ -153,6 +153,7 @@ main { padding-bottom: calc(var(--ft-h, 0px) + 24px); }
 .fc-memo-body { margin-top: 4px; line-height: 1.6; max-height: 40vh; overflow-y: auto; word-break: break-word; }
 .fc-memo-body a { word-break: break-all; }
 .fc-memo.editing, .fc-memo.none { cursor: default; }
+.fc-ws-warn { color: var(--bad); font-weight: 700; }
 .fc-prog-old { margin-top: 6px; padding-top: 4px; border-top: 1px dashed var(--line); color: var(--muted); }
 .fc-prog-old > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fc-memo.none { display: flex; gap: 6px; align-items: center; color: var(--muted); }
@@ -1275,7 +1276,7 @@ function focusPopHtml(i, here) {
     + `<div class="fc-pop-tags">${tags}${fcPopBtnsHtml(i.id, i.subject || "", i.url || "",
         `<button type="button" class="fc-pop-re" data-re="${esc(i.id)}" title="覚えている分を使わずに、Redmine・GitHub・git から取り直す">↻</button>`)}</div>`
     + fcMemoHtml(i.id, i.subject || "") + fcProgHtml(i.id)
-    + `<dl>${row("tmux", slots)}${row("段階", stage)}${row("担当", ball)}${row("最新コメント", note)}${row("作業", work)}${row("ブランチ", brs)}${row("PR", prs)}${row("レビュー依頼", req)}${row("PR（会話）", prLinks)}${row("アーティファクト", arts)}</dl>`
+    + `<dl>${row("tmux", slots)}${row("workspace", fcWsHtml(i.id))}${row("段階", stage)}${row("担当", ball)}${row("最新コメント", note)}${row("作業", work)}${row("ブランチ", brs)}${row("PR", prs)}${row("レビュー依頼", req)}${row("PR（会話）", prLinks)}${row("アーティファクト", arts)}</dl>`
     + (here ? "" : `<div class="fc-pop-foot">押すと Redmine 欄のその行を開きます（無ければ Redmine を開きます）</div>`);
 }
 // 吹き出しのアイコン（行には置かず、ステータスの行の右端にまとめる）: ⧉ コピー・▶ tmux の枠に送る・✎ メモに足す・監視/☰ その欄の行へ移動。
@@ -1372,6 +1373,14 @@ function fcMemoHtml(id, subject) {
   return `<details class="fc-memo" ${attrs}${fcMemoOpen.has(id) ? " open" : ""}><summary><span class="fc-memo-label">メモ</span><span class="fc-memo-first">${fcMemoLine(first)}</span>`
     + `<button type="button" class="fc-pop-re" data-fcm="edit" title="このまとまりを直す">編集</button></summary>`
     + `<div class="fc-memo-body">${lines.map((l) => `<div>${fcMemoLine(l) || "&nbsp;"}</div>`).join("")}</div></details>`;
+}
+// ticket_v2_project（issue docs）の未 push・未コミット（チケット欄のデータから。2026-12-09 ユーザー「チケットにも ticket_v2_project の状態が分かるように」）
+function fcWsHtml(id) {
+  const t = typeof tkItem === "function" && tkData ? tkItem(String(id)) : null;
+  const ws = (t && t.ws) || [];
+  if (!ws.length) return "";
+  return ws.map((v) => `<div><b>${esc(v.env)}</b> ${[v.unpushed ? `<span class="fc-ws-warn">未push ${v.unpushed}</span>` : "", v.dirty ? `未コミット ${v.dirty}` : ""].filter(Boolean).join("・")}</div>`).join("")
+    + `<div class="fc-when">hub で /na-ws ${esc(String(id))}・/na-ws push ${esc(String(id))}</div>`;
 }
 // 進捗（枠の Claude の報告。hub の Stop hook が progress/<番号>.md に残す・/na-progress と同じ。2026-12-09 ユーザー指定）
 // 最新の1件の1行目だけ出し、開くと本文と、その前の報告の1行目（4件まで）を出す。記録が無ければ何も出さない

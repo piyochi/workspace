@@ -140,6 +140,9 @@
   - 記録は `hub/progress/<番号>.md`。個人の `~/.claude/settings.json` の Stop hook（`hub_progress.py hook`）が、Claude が返事を終えるたびに最後の文章を、枠のチケット（@ai_label の「#番号」→ 無ければ feature/番号）のファイルに足す。同じ枠・同じ会話が続けて書いたときは最新の1件に置き換え、1チケット30件まで。~/www/ticket_v2* の外・チケットが分からない枠（hub）・Codex は残さない
   - `/na-progress`（固定の順で各チケットの最新の1行目）・`/na-progress 番号`（最近5件）・`/na-progress 番号 all`（全件）。開発ダッシュボードの #番号の吹き出しにも「進捗」として出る
   - 開いている画面と書き込みがぶつかったら（409）、読み直して1回だけやり直す
+- 各環境の ticket_v2_project を一元管理: **`/na-ws`**（2026-12-09〜。hook の文。会話を消費しない。本体 `hub/bin/hub_ws.py`）
+  - `/na-ws`（全環境を fetch して未 push・未コミット・遅れをチケット別に）・`/na-ws 番号`・`/na-ws push 番号 [env]`（そのチケットのコミットだけを origin/release の上に積み直して push し、元の環境を pull --rebase --autostash）・`/na-ws commit 番号 [env] [メッセージ]`・`/na-ws pull [env|all]`。処理中の環境は飛ばす（force で実行）。混ざったコミット・ぶつかりは止める。force push はしない
+  - 開発ダッシュボードのチケット欄・#番号の吹き出しにも、そのチケットの未 push・未コミットが出る
 - Claude の枠（奇数枠）への依頼の送付と完了待ち（2026-11-25 決定: hub が送るのは Claude の枠だけ）
   - **ユーザーが送るときは `/na-to <枠番号> <指示>`**（例: `/na-to 3 /ct-redmine 14926`）。hook が送信してプロンプトを止めるので、hub の Claude は動かず hub の会話を消費しない。結果は「UserPromptSubmit operation blocked by hook: na-to ✅ 送信しました …」と画面に出る（"blocked" は正常）。`/na-to 3 /ct-` のように途中で `/` を打つと候補が出る（途中の `/ct-…` は hub では実行されず、文字として送り先に届く）。**処理中の枠にも送れる**（Claude Code は処理中の入力を今の処理の途中で読む。2026-11-25〜）。送らないのは確認待ち（確認の画面に文字を打つと選択肢を選んでしまう）・入力欄に未送信の文字がある・未起動・本番系の枠。自動の依頼（`/na-next`・`/na-go`・autopilot）は先に `/model`・`/effort` を送るので、これまでどおり入力待ちが3秒続くときだけ送る
     - 送らずに止めるもの: 偶数枠（Codex）・Claude 未起動・処理中・確認待ち・入力欄に未送信の文字がある枠・本番系の枠。入力欄の薄い文字（Claude Code の次の入力の候補）は未送信の扱いにしない

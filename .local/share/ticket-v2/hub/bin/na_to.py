@@ -33,6 +33,7 @@ NEXT_PREFIX = re.compile(r"^\s*/na-next(?:\s+(.*))?$")
 SLOT_PREFIX = re.compile(r"^\s*/na-slot(?:\s+(.*))?$")
 GO_PREFIX = re.compile(r"^\s*/na-go(?:\s+(.*))?$")
 SERVER_PREFIX = re.compile(r"^\s*/na-server-status(?:\s+(.*))?$")
+WS_PREFIX = re.compile(r"^\s*/na-ws(?:\s+(.*))?$", re.S)  # 各環境の ticket_v2_project の状態・チケットの分だけ commit/push・pull --rebase（2026-12-09）
 PROGRESS_PREFIX = re.compile(r"^\s*/na-progress(?:\s+(.*))?$", re.S)  # 枠の Claude の報告をチケットごとに見る（2026-12-09）
 MEMO_PREFIX = re.compile(r"^\s*/na-memo(?:\s+(.*))?$", re.S)  # 本文に改行があっても拾う（改行は空白にして1行で足す）
 DRY_RUN = "--dry-run" in sys.argv  # 送信の直前で止める（条件の確認用）
@@ -264,6 +265,14 @@ def hook_main():
             msg = "na-memo " + hm.run(args)
         except Exception as e:  # hub_memo.Refuse も含む（書き方の誤り・見出しが無い等）
             msg = f"na-memo ⛔ {e}" if type(e).__name__ == "Refuse" else f"na-memo ⛔ エラー（開発ダッシュボードが動いているか確認）: {type(e).__name__}: {e}"
+    elif WS_PREFIX.match(prompt):
+        # /na-ws: 各環境の ticket_v2_project を一元管理（2026-12-09 ユーザー「レビュー依頼したのに push し忘れた…一元管理したい」）
+        args = (WS_PREFIX.match(prompt).group(1) or "").split()
+        try:
+            import hub_ws as hws
+            msg = "na-ws " + hws.run(args)
+        except Exception as e:  # hub_ws.Refuse も含む（書き方の誤り）
+            msg = f"na-ws ⛔ {e}" if type(e).__name__ == "Refuse" else f"na-ws ⛔ エラー: {type(e).__name__}: {e}"
     elif PROGRESS_PREFIX.match(prompt):
         # /na-progress [番号 [all]]: 枠の Claude の報告（Stop hook が progress/<番号>.md に残す）を見る（2026-12-09 ユーザー指定）
         args = (PROGRESS_PREFIX.match(prompt).group(1) or "").split()
@@ -298,7 +307,7 @@ def hook_main():
         except Exception as e:  # hook が落ちてもプロンプトは Claude に渡さない
             msg = f"na-to ⛔ エラーで送っていません: {type(e).__name__}: {e}"
     else:
-        return  # /na-to・/na-list・/na-redmine・/na-order・/na-watch・/na-next・/na-slot・/na-go・/na-server-status・/na-memo・/na-progress 以外は何もしない（通常どおり Claude に渡す）
+        return  # /na-to・/na-list・/na-redmine・/na-order・/na-watch・/na-next・/na-slot・/na-go・/na-server-status・/na-memo・/na-progress・/na-ws 以外は何もしない（通常どおり Claude に渡す）
     print(json.dumps({"decision": "block", "reason": msg, "suppressOriginalPrompt": True}, ensure_ascii=False))
     reset_pane_state()
 

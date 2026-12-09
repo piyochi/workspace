@@ -2538,9 +2538,45 @@ def redmine_view_shared(force=False):
         return d
 
 
+# 各環境の ticket_v2_project（issue docs）の未 push・未コミットをチケットごとに（hub の hub_ws.py を使う。2026-12-09 ユーザー
+# 「レビュー依頼したのに push し忘れた…チケットにも ticket_v2_project の状態が分かるように」）。60 秒覚える。fetch は 10 分ごとに裏で
+ws_cache = {"at": 0, "fetch_at": 0, "data": {}}
+
+
+def ws_by_ticket():
+    now = time.time()
+    try:
+        hub_bin = os.path.expanduser("~/.local/share/ticket-v2/hub/bin")
+        if hub_bin not in sys.path:
+            sys.path.insert(0, hub_bin)
+        import hub_ws
+    except Exception:
+        return {}
+    if now - ws_cache["fetch_at"] > 600:
+        ws_cache["fetch_at"] = now
+
+        def bg():
+            try:
+                hub_ws.status_all(fetch=True)
+                ws_cache["at"] = 0
+            except Exception:
+                pass
+        threading.Thread(target=bg, daemon=True).start()
+    if now - ws_cache["at"] > 60:
+        try:
+            ws_cache.update(at=now, data=hub_ws.by_ticket(hub_ws.status_all(fetch=False)))
+        except Exception:
+            pass
+    return ws_cache["data"]
+
+
 def tickets_view(force=False):
     order = watch_order()
     reasons = tickets_reasons()
+    ws = ws_by_ticket()
+    for n, lst in ws.items():
+        parts = [f"{v['env']} " + "・".join(x for x in (f"未push {v['unpushed']}" if v["unpushed"] else "", f"未コミット {v['dirty']}" if v["dirty"] else "") if x) for v in lst]
+        reasons.setdefault(n, []).append({"kind": "ws", "turn": "me", "text": "ticket_v2_project: " + "／".join(parts), "url": ""})
     rv = redmine_view_shared(force)
     if "error" in rv:
         return rv
@@ -2589,7 +2625,7 @@ def tickets_view(force=False):
         is_hidden = bool(h) and not (assigned_me and h.get("sig") != sig)
         if is_hidden:
             keep_hidden[n] = h
-        items.append({**i, "turn": turn, "reasons": rs, "sig": sig, "pin": pin.get(n), "hidden": is_hidden})
+        items.append({**i, "turn": turn, "reasons": rs, "sig": sig, "pin": pin.get(n), "hidden": is_hidden, "ws": ws.get(n, [])})
     # 今回の一覧に入らなかった番号の記録は消さない（サーバーの起動直後で PR の情報がまだ無いときなどに一度外れ、
     # 記録が消えて次に戻ってくる。2026-12-09）。60 日たったものだけ忘れる
     shown = {str(x.get("id")) for x in items}
