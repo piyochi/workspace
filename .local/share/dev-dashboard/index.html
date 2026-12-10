@@ -62,6 +62,9 @@ main { padding-bottom: calc(var(--ft-h, 0px) + 24px); }
 .ft-tk .ft-row .s.gone { text-decoration: line-through; color: var(--muted); }
 .ft-rel-band { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 3px; padding: 3px 8px; border-radius: 4px; color: #fff; font-weight: 700; font-size: 11px; }
 .ft-rel-band small { font-weight: 400; opacity: .85; }
+.ft-rel-band .ft-rel-copy { margin-left: auto; font: inherit; font-size: 10px; font-weight: 700; color: #fff; background: rgb(255 255 255 / .18);
+                            border: 1px solid rgb(255 255 255 / .55); border-radius: 4px; padding: 0 6px; cursor: pointer; }
+.ft-rel-band .ft-rel-copy:hover { background: rgb(255 255 255 / .32); }
 .ft-rel-band.staging { background: #c2410c; }
 .ft-rel-band.testing { background: #1d4ed8; }
 .ft-rel-list { border-left: 3px solid var(--line); padding-left: 4px; }
@@ -69,6 +72,7 @@ main { padding-bottom: calc(var(--ft-h, 0px) + 24px); }
 .ft-rel-list.testing { border-left-color: #1d4ed8; }
 .ft-tk .ft-row .rp { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
 .ft-tk .ft-row .st { flex: none; font-size: 10px; color: var(--muted); }
+.ft-tk .ft-row .au { flex: none; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--muted); }
 .ft-tk .ft-row .me { flex: none; font-size: 10px; font-weight: 700; color: var(--accent); }
 .ft-tk .ft-row.rel { cursor: default; }
 .ft-tk-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 6px; }
@@ -4481,7 +4485,7 @@ function ftShow(name) {
   if (name === "release") { $("ft-rel-all").checked = false; loadReleases(false); }
 }
 // 下のメニューの「リリース」: staging（release にあって master に無い）と testing（develop にあって release に無い・直近）
-let relData = null, relBusy = false;
+let relData = null, relBusy = false, relShown = { staging: [], testing: [] };
 async function loadReleases(force) {
   if (relBusy) return;
   if (!force && relData && Date.now() / 1000 - relData.at < 300) { renderReleases(); return; }
@@ -4506,15 +4510,28 @@ function renderReleases() {
       + (url ? `<a class="ft-id" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-fc="${esc(e.id)}" title="">#${esc(e.id)}</a>` : `<b class="ft-id" data-fc="${esc(e.id)}">#${esc(e.id)}</b>`)
       + `${all && e.mine ? `<span class="me" title="自分のコミットを含む">自分</span>` : ""}<span class="s">${esc(e.subject || "（件名不明）")}</span>`
       + e.repos.map((x) => `<span class="rp">${esc(x)}</span>`).join("")
-      + (e.status && e.status !== usual[k] ? `<span class="st" title="Redmine のステータスが帯と違います">${esc(e.status)}</span>` : "")
+      + (e.status && e.status !== usual[k] ? `<span class="st" title="Redmine のステータスが帯と違います">${esc(e.status.normalize("NFKC"))}</span>` : "")
+      + `<span class="au" title="コミットした人（チケットの担当ではありません）: ${esc(e.authors.join("・"))}">${esc(e.authors.join("・"))}</span>`
       + `<span class="w">${esc(day(e.at))}</span></div>`; };
-  const lane = (k, name, note, list) => `<div class="ft-rel-band ${k}">${esc(name)} <small>${list.length} 件・${esc(note)}</small></div>`
+  relShown = { staging: pick(d.staging), testing: pick(d.testing) };
+  const lane = (k, name, note, list) => `<div class="ft-rel-band ${k}">${esc(name)} <small>${list.length} 件・${esc(note)}</small>`
+    + `${list.length ? `<button type="button" class="ft-rel-copy" data-relcopy="${k}" title="Slack に貼る形（【${esc(name)}】＋「#番号 件名」の行）でコピー">コピー</button>` : ""}</div>`
     + `<div class="ft-rel-list ${k}">${list.length ? list.map(row(k)).join("") : `<div class="none">ありません</div>`}</div>`;
   $("ft-rel").innerHTML = lane("staging", "ステージング", "release にあって master に無い", pick(d.staging))
     + lane("testing", "テスティング", `develop にあって release に無い・直近 ${d.testing_days} 日`, pick(d.testing))
     + (d.errors && d.errors.length ? `<div class="none">${esc(d.errors.join(" / "))}</div>` : "");
   $("ft-rel-at").textContent = `${new Date(d.at * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })} 時点`;
 }
+// 帯ごとのコピー: 日報の Slack 用と同じ形（【見出し】の下に全角の空白で字下げした行）。今出している分（自分だけ／全員）をそのまま
+$("ft-rel").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-relcopy]"); if (!b) return;
+  e.stopPropagation();
+  const k = b.dataset.relcopy, name = k === "staging" ? "ステージング" : "テスティング";
+  const text = [`【${name}】`, ...relShown[k].map((x) => `　#${x.id} ${x.subject || "（件名不明）"}`)].join("\n");
+  const ok = await copyText(text);
+  b.textContent = ok ? "コピーしました" : "コピーできませんでした";
+  setTimeout(() => { b.textContent = "コピー"; }, 1500);
+});
 $("ft-rel-all").onchange = (e) => { e.stopPropagation(); renderReleases(); };
 $("ft-rel-reload").onclick = (e) => { e.stopPropagation(); loadReleases(true); };
 document.querySelector(".ft-bar").addEventListener("click", (e) => {
