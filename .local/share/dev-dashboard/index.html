@@ -75,6 +75,9 @@ main { padding-bottom: calc(var(--ft-h, 0px) + 24px); }
 .ft-tk .ft-row .au { flex: none; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--muted); }
 .ft-tk .ft-row .me { flex: none; font-size: 10px; font-weight: 700; color: var(--accent); }
 .ft-tk .ft-row.rel { cursor: default; }
+.ft-tk .ft-row .ft-pin { align-self: center; min-width: 22px; height: 18px; font-size: 11px; padding: 0 3px; }
+.ft-tk .ft-row .ft-pin.on { font-size: 12px; }
+.ft-tk .ft-row.seen .ft-pin { opacity: 1; }
 .ft-tk-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 6px; }
 .ft-rel-at { font-size: 10px; color: var(--muted); }
 .ft-rel-all { margin-right: auto; font-size: 11px; color: var(--muted); cursor: pointer; }
@@ -730,6 +733,16 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
 .tk-rs a { color: inherit; }
 .tk-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .tk-tools label { font-size: 12px; color: var(--muted); }
+.tkp-bar { display: flex; align-items: center; gap: 6px; margin: -8px -10px 6px; padding: 4px 6px 4px 10px; background: color-mix(in srgb, var(--accent) 14%, var(--card));
+           border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; cursor: grab; user-select: none; font-weight: 700; }
+.tkp-bar.drag { cursor: grabbing; }
+.tkp-bar span { flex: 1; min-width: 0; }
+.tkp-bar .tkp-close { border: 0; background: none; color: var(--muted); font-size: 13px; line-height: 20px; padding: 0 6px; border-radius: 4px; cursor: pointer; }
+.tkp-bar .tkp-close:hover { background: var(--bg); color: var(--text); }
+.tkp-note { margin-top: 6px; font-size: 11px; color: var(--muted); }
+.tkp-poss { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.tkp-poss .tkp-pos { min-width: 26px; height: 24px; padding: 0 4px; font-size: 13px; cursor: pointer; }
+.tkp-poss .tkp-pos:disabled { opacity: .35; cursor: default; }
 .tk-pop { position: fixed; z-index: 42; width: min(440px, calc(100vw - 24px)); background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 8px 10px; font-size: 12px; }
 .tk-pop .tkp-h { font-weight: 700; margin-bottom: 6px; display: flex; gap: 8px; align-items: baseline; }
 .tk-pop .tkp-h { white-space: nowrap; }
@@ -858,7 +871,7 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
 <footer class="ft" id="ft">
   <div class="ft-in">
     <div class="ft-panel" id="ft-panel" hidden>
-      <div data-p="tickets" hidden><div class="ft-p-h">チケットの新着（戻り・新規・レビュー依頼。見たものも最新5件まで薄く残す）</div><div class="ft-tk" id="ft-tk"></div>
+      <div data-p="tickets" hidden><div class="ft-p-h">チケットの新着（戻り・新規・レビュー依頼。見たものも最新10件まで薄く残す）</div><div class="ft-tk" id="ft-tk"></div>
         <div class="ft-tk-foot"><button type="button" id="ft-tk-read">全部見た</button></div></div>
       <div data-p="release" hidden><div class="ft-p-h">リリース（staging・testing に上げたチケット。両リポのコミットの refs #番号から）</div><div class="ft-tk" id="ft-rel"></div>
         <div class="ft-tk-foot"><label class="ft-rel-all" title="外すと自分のコミットが入っているチケットだけ（開くたびに外れます）"><input type="checkbox" id="ft-rel-all"> 全員の分も出す</label><span class="ft-rel-at" id="ft-rel-at"></span><button type="button" id="ft-rel-reload">再取得</button></div></div>
@@ -4506,7 +4519,7 @@ function renderReleases() {
   const d = relData, day = (t) => new Date(t * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric" });
   const usual = { staging: "ステージングへアップ", testing: "テスティングへアップ" };
   const row = (k) => (e) => { const url = npIssueUrl("#" + e.id);
-    return `<div class="ft-row rel" title="${esc(`${e.status || "ステータス不明"}${e.assignee ? `・担当 ${e.assignee}` : ""}\nコミット: ${e.authors.join("・")}`)}">`
+    return `<div class="ft-row rel" title="${esc(`${e.status || "ステータス不明"}${e.assignee ? `・担当 ${e.assignee}` : ""}\nコミット: ${e.authors.join("・")}`)}">${ftPinHtml(String(e.id), e.subject)}`
       + (url ? `<a class="ft-id" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-fc="${esc(e.id)}" title="">#${esc(e.id)}</a>` : `<b class="ft-id" data-fc="${esc(e.id)}">#${esc(e.id)}</b>`)
       + `${all && e.mine ? `<span class="me" title="自分のコミットを含む">自分</span>` : ""}<span class="s">${esc(e.subject || "（件名不明）")}</span>`
       + e.repos.map((x) => `<span class="rp">${esc(x)}</span>`).join("")
@@ -4538,7 +4551,7 @@ document.querySelector(".ft-bar").addEventListener("click", (e) => {
   const b = e.target.closest("[data-open]"); if (!b) return;
   ftShow(ftOpen === b.dataset.open ? "" : b.dataset.open);
 });
-document.addEventListener("click", (e) => { if (ftOpen && !e.target.closest("#ft")) ftShow(""); });
+document.addEventListener("click", (e) => { if (ftOpen && document.contains(e.target) && !e.target.closest("#ft, #tk-pop")) ftShow(""); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ftOpen) ftShow(""); });
 $("ft-panel").addEventListener("click", (e) => {
   const b = e.target.closest("[data-slot]");
@@ -4597,6 +4610,14 @@ try {
 const TK_CIRC = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
 const tkPinMark = (n) => n <= 20 ? TK_CIRC[n - 1] : String(n);
 const tkItem = (id) => tkData && tkData.items.find((i) => String(i.id) === String(id));
+// 固定の吹き出し用: チケット欄に無い番号（下のメニューのリリース・新着の消えた行）でも順位と件名を出す
+var tkExtraSubj = {};
+const tkPinPos = (id) => { const k = ((tkData && tkData.order) || []).map(String).indexOf(String(id)); return k >= 0 ? k + 1 : 0; };
+const tkPopItem = (id) => tkItem(id) || (tkData && id ? { id, subject: tkExtraSubj[id] || "", pin: tkPinPos(id) } : null);
+// 下のメニューの行に付ける固定の番号（無ければ ＋）。押すとチケット欄と同じ吹き出しで固定・順の変更ができる
+const ftPinHtml = (id, subj) => { if (subj) tkExtraSubj[id] = subj; const n = tkPinPos(id);
+  return n ? `<button type="button" class="tk-pin on ft-pin" data-tkpin="${esc(id)}" aria-label="固定 ${n} 番目">${tkPinMark(n)}</button>`
+    : `<button type="button" class="tk-pin ft-pin" data-tkpin="${esc(id)}" aria-label="固定していない">＋</button>`; };
 
 async function loadTickets(force) {
   try {
@@ -4700,79 +4721,81 @@ function tkPopPlace() {
   if (top + h > window.innerHeight - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ft-h")) || 0) - 8) top = Math.max(8, r.top - h - 4);
   pop.style.left = `${left}px`; pop.style.top = `${top}px`;
 }
+// 固定の吹き出しは押したときだけ出し、✕・Esc で閉じるまで残す。帯をつかんで動かせる（2026-12-10 ユーザー「クリックしたときに表示して×で閉じる。ウィンドウみたいに移動可能に」）
 function tkPopShow(kind, el) {
-  const id = el.dataset.tkpin;
-  Object.assign(tkPop, { kind, id, el, editing: false, msg: "", err: false });
+  const id = el.dataset.tkpin, wasOpen = !$("tk-pop").hidden;
+  Object.assign(tkPop, { kind, id, el, editing: false, msg: "", err: false, place: !(wasOpen && tkPop.moved) });
+  if (!wasOpen) tkPop.moved = false;
   $("tk-pop").hidden = false;
   tkPopRender();
 }
 function tkPopHide(force) {
-  if (!force && (tkPop.lock || tkPop.editing)) return;
-  $("tk-pop").hidden = true; Object.assign(tkPop, { id: "", el: null, lock: false, editing: false });
+  if (!force) return;
+  $("tk-pop").hidden = true; Object.assign(tkPop, { id: "", el: null, lock: false, editing: false, moved: false });
+}
+// 順位のボタン（2026-12-10 ユーザー「＋押したときにテキスト入力が面倒。番号をボタンでも出せない？」）。max までの番号を並べ、今の順位は押せない
+function tkPosBtns(max, cur, note) {
+  let b = "";
+  for (let k = 1; k <= max; k++) b += `<button type="button" class="tkp-pos" data-tka="pos" data-pos="${k}" ${k === cur ? "disabled" : ""} title="${k} 番目">${tkPinMark(k)}</button>`;
+  return `<div class="tkp-note">${esc(note)}</div><div class="tkp-poss">${b}</div>`;
 }
 function tkPopRender() {
-  const pop = $("tk-pop"), i = tkItem(tkPop.id);
+  const pop = $("tk-pop"), i = tkPopItem(tkPop.id);
   if (!i) { tkPopHide(true); return; }
-  const head = (t) => `<div class="tkp-h">#${i.id} ${t}<span class="label">${esc((i.subject || "").slice(0, 40))}</span></div>`;
+  const head = (t) => `<div class="tkp-bar" title="つかんで動かせます"><span>#${i.id} ${t}</span><button type="button" class="tkp-close" title="閉じる（Esc）">✕</button></div>`
+    + `<div class="tkp-h"><span class="label">${esc((i.subject || "").slice(0, 60))}</span></div>`;
   const msg = `<div class="tkp-msg${tkPop.err ? " err" : ""}">${esc(tkPop.msg || "")}</div>`;
   if (tkPop.kind === "pin") {
     const n = (tkData.order || []).length;
     pop.innerHTML = head("固定の順（/na-order）") + (i.pin
       ? `<div>いま <b>${i.pin}</b> 番目（全 ${n} 件）</div>
         <div class="tkp-row"><button type="button" data-tka="top" ${i.pin <= 1 ? "disabled" : ""}>⤒ 一番上へ</button><button type="button" data-tka="bottom" ${i.pin >= n ? "disabled" : ""}>⤓ 一番下へ</button></div>
-        <div class="tkp-row"><button type="button" data-tka="up" ${i.pin <= 1 ? "disabled" : ""}>▲ 1つ上へ</button><button type="button" data-tka="down" ${i.pin >= n ? "disabled" : ""}>▼ 1つ下へ</button>
-          <input type="number" id="tkp-pos" min="1" max="${n}" value="${i.pin}"><button type="button" data-tka="move">この順位へ</button></div>
+        <div class="tkp-row"><button type="button" data-tka="up" ${i.pin <= 1 ? "disabled" : ""}>▲ 1つ上へ</button><button type="button" data-tka="down" ${i.pin >= n ? "disabled" : ""}>▼ 1つ下へ</button></div>
+        ${tkPosBtns(n, i.pin, "この順位へ移す")}
         <div class="tkp-row"><button type="button" class="danger" data-tka="remove">固定から外す</button></div>`
       : `<div>固定していません（全 ${n} 件）</div>
         <div class="tkp-row"><button type="button" data-tka="top">⤒ 一番上に固定</button><button type="button" class="primary" data-tka="add">⤓ 一番下に固定</button></div>
-        <div class="tkp-row">
-          <input type="number" id="tkp-pos" min="1" max="${n + 1}" value="1"><button type="button" data-tka="move">この順位で固定</button></div>`) + msg;
+        ${tkPosBtns(n + 1, 0, "この順位で固定（今その順位のものから下は1つずつ下がる）")}`) + msg;
   }
-  tkPopPlace();
+  if (tkPop.place) { tkPopPlace(); tkPop.place = false; }
 }
-// 少し止めてから出す（通り過ぎただけでは出さない）。吹き出しへ移る間は閉じない
-document.addEventListener("mouseover", (e) => {
-  const el = e.target.closest && e.target.closest("[data-tkpin]");
-  if (el) {
-    clearTimeout(tkPop.timer);
-    const kind = el.dataset.tkpin ? "pin" : "memo";
-    if (tkPop.el === el && !$("tk-pop").hidden) return;
-    clearTimeout(tkPop.hover);
-    tkPop.hover = setTimeout(() => tkPopShow(kind, el), 300);
-  } else if (e.target.closest && e.target.closest("#tk-pop")) clearTimeout(tkPop.timer);
-});
-document.addEventListener("mouseout", (e) => {
-  const el = e.target.closest && e.target.closest("[data-tkpin], #tk-pop");
-  if (!el || el.contains(e.relatedTarget)) return;
-  if (!el.id) clearTimeout(tkPop.hover);
-  if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest("#tk-pop")) return;
-  clearTimeout(tkPop.timer); tkPop.timer = setTimeout(() => tkPopHide(false), 350);
-});
-// 押したとき（タッチ・すぐ見たいとき）は待たずに出し、外へ出ても閉じないようにする
+// 押したときだけ出す（乗せただけでは出さない）。外を押しても閉じない（✕・Esc で閉じる）
 document.addEventListener("click", (e) => {
   const el = e.target.closest("button[data-tkpin]");
-  if (el) { clearTimeout(tkPop.hover); tkPopShow("pin", el); tkPop.lock = true; return; }
-  if (!document.contains(e.target)) return;  // 吹き出しの中を描き直した後のボタン（もう画面に無い）
-  if (!e.target.closest("#tk-pop") && !$("tk-pop").hidden && !tkPop.editing) tkPopHide(true);
+  if (el) tkPopShow("pin", el);
 });
-$("tk-pop").addEventListener("mousedown", () => { tkPop.lock = true; });
+$("tk-pop").addEventListener("mousedown", (e) => {
+  const bar = e.target.closest(".tkp-bar"); if (!bar || e.target.closest("button") || e.button !== 0) return;
+  e.preventDefault();
+  const pop = $("tk-pop"), r = pop.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  const move = (ev) => {
+    pop.style.left = `${Math.max(0, Math.min(ev.clientX - dx, window.innerWidth - 60))}px`;
+    pop.style.top = `${Math.max(0, Math.min(ev.clientY - dy, window.innerHeight - 30))}px`;
+    tkPop.moved = true;
+  };
+  const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); bar.classList.remove("drag"); };
+  bar.classList.add("drag");
+  document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+});
 document.addEventListener("keydown", (e) => {
   if ($("tk-pop").hidden) return;
   if (e.key === "Escape") { e.stopPropagation(); tkPopHide(true); }
   else if (e.key === "Enter" && e.target.id === "tkp-pos") { e.preventDefault(); tkAct("move"); }
 }, true);
-window.addEventListener("scroll", () => { if (!tkPop.lock && !tkPop.editing) tkPopHide(true); else tkPopPlace(); }, { passive: true });
-$("tk-pop").addEventListener("click", (e) => { const b = e.target.closest("button[data-tka]"); if (b) tkAct(b.dataset.tka, b); });
+$("tk-pop").addEventListener("click", (e) => {
+  if (e.target.closest(".tkp-close")) { tkPopHide(true); return; }
+  const b = e.target.closest("button[data-tka]"); if (b) tkAct(b.dataset.tka, b);
+});
 const tkMsg = (text, err) => { tkPop.msg = text; tkPop.err = !!err; const m = $("tk-pop").querySelector(".tkp-msg"); if (m) { m.textContent = text; m.classList.toggle("err", !!err); } };
 async function tkAct(a, b) {
-  const i = tkItem(tkPop.id); if (!i) return;
+  const i = tkPopItem(tkPop.id); if (!i) return;
   const id = String(i.id);
   const post = async (path, body) => {
     const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" }, body: JSON.stringify(body) });
     let d = {}; try { d = await r.json(); } catch (err) { d = { error: `HTTP ${r.status}` }; }
     return d;
   };
-  if (["up", "down", "top", "bottom", "move", "add", "remove"].includes(a)) {
+  if (["up", "down", "top", "bottom", "move", "pos", "add", "remove"].includes(a)) {
     let d;
     if (b) b.disabled = true;
     tkMsg("変更中…");
@@ -4780,7 +4803,7 @@ async function tkAct(a, b) {
       if (a === "remove") d = await post("/api/watch/remove", { ticket: id });
       else {
         // 一番上・一番下（2026-12-09 ユーザー「一番上へ」「一番下へ」を追加）
-        const pos = a === "top" ? 1 : a === "bottom" ? (tkData.order || []).length : a === "up" ? i.pin - 1 : a === "down" ? i.pin + 1 : a === "move" ? parseInt($("tkp-pos").value, 10) : null;
+        const pos = a === "top" ? 1 : a === "bottom" ? (tkData.order || []).length : a === "up" ? i.pin - 1 : a === "down" ? i.pin + 1 : a === "pos" ? parseInt(b.dataset.pos, 10) : a === "move" ? parseInt($("tkp-pos").value, 10) : null;
         if (a === "move" && !(pos >= 1)) { tkMsg("順位は 1 以上の数字で入れてください", true); if (b) b.disabled = false; return; }
         d = await post("/api/watch/add", pos ? { ticket: id, pos } : { ticket: id });
       }
@@ -4788,6 +4811,8 @@ async function tkAct(a, b) {
     if (d.error) { tkMsg(d.error, true); if (b) b.disabled = false; return; }
     await loadTickets();
     if (typeof loadWatch === "function") loadWatch();
+    if (typeof renderFtTickets === "function") renderFtTickets();
+    if (relData) renderReleases();
     tkMsg(a === "remove" ? "固定から外しました" : "変更しました");
     return;
   }
@@ -4797,7 +4822,7 @@ async function tkAct(a, b) {
 // 自分の番のチケットのうち、前に見たときから「新しく出てきた」「相手の番から戻ってきた」「レビュー依頼が増えた」ものを新着にする。
 // 見た状態（番と理由の種類）はこのブラウザに覚える。最初に開いたときは全部を見たことにする。新着は「全部見た」か一覧の行を押すまで残す
 var tkNew = {};
-// 新着の記録（下のメニューに最新5件を出したままにする。見たものは件数から外す。2026-12-09 ユーザー「最新5件は表示したままにして。一度でも見たら件数は減らしていい」）
+// 新着の記録（下のメニューに最新10件を出したままにする（12-10 に5件から10件へ）。見たものは件数から外す。2026-12-09 ユーザー「最新5件は表示したままにして。一度でも見たら件数は減らしていい」）
 function tkLogLoad() { try { return JSON.parse(localStorage.getItem("dd_tk_log") || "[]"); } catch (e) { return []; } }
 function tkLogSave(v) { try { localStorage.setItem("dd_tk_log", JSON.stringify(v.slice(-30))); } catch (e) { /* 覚えられなくても今の画面では出る */ } }
 function tkSeenLoad() { try { return JSON.parse(localStorage.getItem("dd_tk_seen") || "null"); } catch (e) { return null; } }
@@ -4844,7 +4869,7 @@ function renderFtTickets() {
   const ids = Object.keys(tkNew), bd = $("ft-badge-tk");
   bd.textContent = ids.length || ""; bd.hidden = !ids.length;
   bd.parentNode.title = ids.length ? `チケットの新着 ${ids.length} 件` : "チケットの新着はありません";
-  // 見ていないものは全部、見たものは新しい順に合わせて5件になるまで出す
+  // 見ていないものは全部、見たものは新しい順に合わせて10件になるまで出す
   // 一覧から消えたときも件名を出せるように、今ある分の件名・優先度を記録に写しておく
   const all = tkLogLoad(); let upd = false;
   for (const e of all) { const it = tkItem(e.id); if (it && (e.subject !== it.subject || e.priority !== it.priority)) { e.subject = it.subject; e.priority = it.priority; upd = true; } }
@@ -4859,11 +4884,11 @@ function renderFtTickets() {
     }).catch(() => {});
   }
   const log = all.slice().reverse(), unseen = log.filter((e) => !e.seen);
-  const shown = unseen.length >= 5 ? unseen : log.filter((e) => !e.seen || log.filter((x) => x.seen).slice(0, 5 - unseen.length).includes(e));
+  const shown = unseen.length >= 10 ? unseen : log.filter((e) => !e.seen || log.filter((x) => x.seen).slice(0, 10 - unseen.length).includes(e));
   const when = (t) => new Date(t).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   $("ft-tk").innerHTML = shown.length ? shown.map((e) => { const i = tkItem(e.id);
     const pri = i ? i.priority : e.priority, subj = i ? i.subject : (e.subject || "（件名不明）"), url = npIssueUrl("#" + e.id);
-    return `<div data-tkjump="${esc(e.id)}" class="ft-row${e.seen ? " seen" : ""}" title="${e.seen ? "見たもの。" : ""}押すとチケットの欄のその行へ移動して、見たことにします"><span class="tk-new">${esc(e.kind)}</span>`
+    return `<div data-tkjump="${esc(e.id)}" class="ft-row${e.seen ? " seen" : ""}" title="${e.seen ? "見たもの。" : ""}押すとチケットの欄のその行へ移動して、見たことにします">${ftPinHtml(String(e.id), subj)}<span class="tk-new">${esc(e.kind)}</span>`
       + `${pri ? `<span class="rm-tag ${RM_PRI[pri] || ""}">${esc(pri)}</span>` : ""}`
       + (url ? `<a class="ft-id" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-fc="${esc(e.id)}" title="">#${esc(e.id)}</a>` : `<b class="ft-id" data-fc="${esc(e.id)}">#${esc(e.id)}</b>`)
       + `<span class="s${i ? "" : " gone"}"${i ? "" : ` title="チケットの欄の一覧から消えました（終了・担当が外れたなど）"`}>${esc(subj)}</span><span class="w">${esc(when(e.at))}</span></div>`; }).join("")
@@ -4872,7 +4897,7 @@ function renderFtTickets() {
 }
 $("ft-tk-read").onclick = () => tkMarkSeen(Object.keys(tkNew));
 $("ft-tk").addEventListener("click", (e) => {
-  if (e.target.closest("a.ft-id")) return;  // #番号は Redmine を開くだけ
+  if (e.target.closest("a.ft-id, [data-tkpin]")) return;  // #番号は Redmine を開くだけ・固定の番号は吹き出しを出すだけ
   const a = e.target.closest("[data-tkjump]"); if (!a) return;
   const id = a.dataset.tkjump;
   ftShow(""); tkMarkSeen([id]); tkJump(id);
