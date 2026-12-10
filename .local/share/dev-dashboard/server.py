@@ -18,6 +18,7 @@
   POST /api/redmine/key/age … 登録からの日数（cache/redmine_key.json。30 日で交換を 1 日 1 回 Slack DM と tmux で知らせる）
   POST /api/redmine/key/check … 今のキーの接続確認（/users/current.json・ほかの zsh の起動ファイル・tmux の全体の環境変数）
   GET  /api/tickets  … 「チケット」欄: 担当＋レビューで相手に渡した・返した PR＋/na-order の固定。誰の番か（turn）・理由・固定の順位・隠したか
+  GET  /api/releases … 下のメニューの「リリース」: staging（release − master）と testing（develop − release・直近30日）の refs #番号
   POST /api/tickets/hide … 「チケット」欄の ×（{"ticket", "sig", "on"}。自分の番に変わったら自動で戻る）
   POST /api/watch/remove … 監視から1件外す（{"ticket": 番号}。/na-order -番号 と同じ。order.json から消す）
   GET  /api/history  … 1 チケットを全期間で探す（Claude・Codex の記録全部と各環境の git のコミット）
@@ -1723,7 +1724,7 @@ def journal_last(issue_id):
 
 
 REDMINE_PROJECT_ID = 133  # tools/claude-corich/bin/redmine.sh の list と同じ（CoRichチケット！）
-REDMINE_OPEN = ("新規登録", "進行中", "フィードバック", "ﾌｨｰﾄﾞﾊﾞｯｸ")
+REDMINE_OPEN = ("新規登録", "進行中", "フィードバック", "ﾌｨｰﾄﾞﾊﾞｯｸ", "PR レビュー")  # PR レビュー: 自分にレビューが回ってきたチケット（2026-12-10 ユーザー「15463がない」）
 REDMINE_WATCH_EXCLUDE = ("終了", "解決", "却下")  # ウォッチ分で出さないステータス
 redmine_cache = {"at": 0, "data": None}
 REPO_NAMES = ("ticket_v2_api", "ticket_v2")
@@ -2568,6 +2569,94 @@ def ws_by_ticket():
         except Exception:
             pass
     return ws_cache["data"]
+
+
+RELEASE_TESTING_DAYS = 30  # testing（develop にだけある）は古い却下分が残るので直近だけ
+release_cache = {"at": 0, "data": None}
+release_issue_cache = {}  # 番号 -> (取った時刻, {subject, status, assignee})
+release_lock = threading.Lock()
+
+
+def release_repo_base():
+    """origin の release・master・develop を読むための workspace（最初に見つかった環境）。"""
+    for d in ENV_DIRS:
+        root = os.path.join(HOME, "www", d)
+        if all(os.path.isdir(os.path.join(root, r, ".git")) for r in REPO_NAMES):
+            return root
+    return None
+
+
+def release_issue(n):
+    """リリース欄に出すチケットの件名・ステータス・担当（10 分覚える）。"""
+    hit = release_issue_cache.get(n)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    try:
+        i = redmine_call(f"/issues/{n}.json").get("issue", {})
+        v = {"subject": i.get("subject", ""), "status": (i.get("status") or {}).get("name", ""),
+             "assignee": (i.get("assigned_to") or {}).get("name", "")}
+    except Exception:
+        v = {"subject": "", "status": "", "assignee": ""}
+    release_issue_cache[n] = (time.time(), v)
+    return v
+
+
+def releases_view(force=False):
+    """下のメニューの「リリース」: staging（release にあって master に無い）と testing（develop にあって release に無い・直近 30 日）のチケット。
+    両リポジトリのマージ以外のコミットの件名から refs #番号 を拾う（ct-release-tickets と同じ数え方）。5 分覚える。"""
+    with release_lock:
+        if not force and release_cache["data"] and time.time() - release_cache["at"] < 300:
+            return release_cache["data"]
+        base = release_repo_base()
+        if not base:
+            return {"error": "ticket_v2_api と ticket_v2 のある workspace が見つかりません"}
+        try:
+            me = subprocess.run(["git", "-C", os.path.join(base, "ticket_v2_api"), "config", "user.name"],
+                                capture_output=True, text=True, timeout=10).stdout.strip()
+        except Exception:
+            me = ""
+        lanes = {"staging": {}, "testing": {}}
+        errors = []
+        for repo in REPO_NAMES:
+            path = os.path.join(base, repo)
+            try:
+                subprocess.run(["git", "-C", path, "fetch", "-q", "origin", "master", "release", "develop"],
+                               capture_output=True, text=True, timeout=60)
+            except Exception as e:
+                errors.append(f"{repo} の fetch: {e}")
+            for lane, rng, extra in (("staging", "origin/master..origin/release", []),
+                                     ("testing", "origin/release..origin/develop", [f"--since={RELEASE_TESTING_DAYS}.days"])):
+                try:
+                    out = subprocess.run(["git", "-C", path, "log", "--no-merges", "--format=%ct%x09%an%x09%s", *extra, rng],
+                                         capture_output=True, text=True, timeout=30).stdout
+                except Exception as e:
+                    errors.append(f"{repo} の log: {e}")
+                    continue
+                for line in out.splitlines():
+                    parts = line.split("\t", 2)
+                    if len(parts) < 3:
+                        continue
+                    m = re.search(r"refs #(\d{4,6})", parts[2])
+                    if not m:
+                        continue
+                    e = lanes[lane].setdefault(m.group(1), {"id": m.group(1), "repos": [], "at": 0, "authors": []})
+                    label = "API" if repo == "ticket_v2_api" else "フロント"
+                    if label not in e["repos"]:
+                        e["repos"].append(label)
+                    if parts[1] not in e["authors"]:
+                        e["authors"].append(parts[1])
+                    e["at"] = max(e["at"], int(parts[0] or 0))
+        out = {}
+        for lane, d in lanes.items():
+            items = sorted(d.values(), key=lambda x: -x["at"])
+            for e in items:
+                e.update(release_issue(e["id"]))
+                e["mine"] = bool(me) and me in e["authors"]
+            out[lane] = items
+        data = {"staging": out["staging"], "testing": out["testing"], "at": int(time.time()),
+                "testing_days": RELEASE_TESTING_DAYS, "errors": errors}
+        release_cache.update(at=time.time(), data=data)
+        return data
 
 
 def tickets_view(force=False):
@@ -4155,7 +4244,18 @@ def tmux_attention(count):
         pass
 
 
+def slack_dm_enabled():
+    """hub の /na-slack-dm の状態（hub/slack_dm.json）。ファイルが無いときは従来どおり送る。"""
+    try:
+        with open(os.path.join(HOME, ".local", "share", "ticket-v2", "hub", "slack_dm.json")) as f:
+            return bool(json.load(f).get("on", True))
+    except (OSError, ValueError):
+        return True
+
+
 def slack_dm(msg):
+    if not slack_dm_enabled():
+        return
     if os.access(SLACK_DM, os.X_OK):
         try:
             subprocess.run([SLACK_DM, msg, "hub 監視"], capture_output=True, timeout=30)
@@ -5735,6 +5835,8 @@ class Handler(BaseHTTPRequestHandler):
                 redmine_cache["at"] = 0
                 refresh_prs()
             self.send_json(redmine_view_shared(force))
+        elif self.path == "/api/releases":
+            self.send_json(releases_view(self.query.get("refresh", [""])[0] == "1"))
         elif self.path == "/api/tickets":
             force = self.query.get("refresh", [""])[0] == "1"
             if force:

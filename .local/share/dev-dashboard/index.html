@@ -60,7 +60,21 @@ main { padding-bottom: calc(var(--ft-h, 0px) + 24px); }
 .ft-tk .ft-row .ft-id { font-weight: 700; color: var(--text); text-decoration: none; flex: none; }
 .ft-tk .ft-row .ft-id:hover { text-decoration: underline; }
 .ft-tk .ft-row .s.gone { text-decoration: line-through; color: var(--muted); }
-.ft-tk-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
+.ft-rel-band { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 3px; padding: 3px 8px; border-radius: 4px; color: #fff; font-weight: 700; font-size: 11px; }
+.ft-rel-band small { font-weight: 400; opacity: .85; }
+.ft-rel-band.staging { background: #c2410c; }
+.ft-rel-band.testing { background: #1d4ed8; }
+.ft-rel-list { border-left: 3px solid var(--line); padding-left: 4px; }
+.ft-rel-list.staging { border-left-color: #c2410c; }
+.ft-rel-list.testing { border-left-color: #1d4ed8; }
+.ft-tk .ft-row .rp { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
+.ft-tk .ft-row .st { flex: none; font-size: 10px; color: var(--muted); }
+.ft-tk .ft-row .me { flex: none; font-size: 10px; font-weight: 700; color: var(--accent); }
+.ft-tk .ft-row.rel { cursor: default; }
+.ft-tk-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 6px; }
+.ft-rel-at { font-size: 10px; color: var(--muted); }
+.ft-rel-all { margin-right: auto; font-size: 11px; color: var(--muted); cursor: pointer; }
+#ft-rel { max-height: 60vh; overflow-y: auto; }
 .tk-new { flex: none; font-size: 10px; font-weight: 700; color: #fff; background: var(--bad); border-radius: 4px; padding: 0 4px; white-space: nowrap; }
 .ft-badge.wait { background: var(--bad); animation: ft-blink 1.2s ease-in-out infinite; }
 .ft-panel { position: absolute; left: 16px; right: 16px; bottom: calc(100% + 6px); background: var(--card); border: 1px solid var(--line); border-radius: 10px;
@@ -842,6 +856,8 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
     <div class="ft-panel" id="ft-panel" hidden>
       <div data-p="tickets" hidden><div class="ft-p-h">チケットの新着（戻り・新規・レビュー依頼。見たものも最新5件まで薄く残す）</div><div class="ft-tk" id="ft-tk"></div>
         <div class="ft-tk-foot"><button type="button" id="ft-tk-read">全部見た</button></div></div>
+      <div data-p="release" hidden><div class="ft-p-h">リリース（staging・testing に上げたチケット。両リポのコミットの refs #番号から）</div><div class="ft-tk" id="ft-rel"></div>
+        <div class="ft-tk-foot"><label class="ft-rel-all" title="外すと自分のコミットが入っているチケットだけ（開くたびに外れます）"><input type="checkbox" id="ft-rel-all"> 全員の分も出す</label><span class="ft-rel-at" id="ft-rel-at"></span><button type="button" id="ft-rel-reload">再取得</button></div></div>
       <div data-p="slots" hidden><div class="ft-p-h">tmux の枠</div><div class="ft-dots" id="ft-dots"></div><div class="ft-waits" id="ft-waits"></div></div>
       <div data-p="nav" hidden><div class="ft-nav" id="ft-nav"></div></div>
       <div data-p="send" hidden><div class="ft-p-h">枠に1行送る</div>
@@ -854,6 +870,7 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
     </div>
     <nav class="ft-bar">
       <button type="button" data-open="tickets" title="チケットの新着"><svg viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1.5a2.5 2.5 0 0 0 0 5V16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1.5a2.5 2.5 0 0 0 0-5z"/><path d="M15 6v2M15 11v2M15 16v2"/></svg><span>チケット</span><b class="ft-badge wait" id="ft-badge-tk" hidden></b></button>
+      <button type="button" data-open="release" title="staging・testing に上げたチケット"><svg viewBox="0 0 24 24"><path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/></svg><span>リリース</span></button>
       <button type="button" data-open="slots" title="tmux の枠の状態"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>枠</span><b class="ft-badge" id="ft-badge-slots" hidden></b></button>
       <button type="button" data-open="send" title="枠に1行送る"><svg viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg><span>送る</span></button>
       <button type="button" data-open="nav" title="欄へ移動"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>移動</span></button>
@@ -4461,7 +4478,45 @@ function ftShow(name) {
       `<button type="button" data-sec="${esc(k)}" class="${document.querySelector(`details.sec[data-key="${k}"]`).open ? "" : "closed"}">${esc(n)}</button>`).join("");
   }
   if (name === "send") $("ft-text").focus();
+  if (name === "release") { $("ft-rel-all").checked = false; loadReleases(false); }
 }
+// 下のメニューの「リリース」: staging（release にあって master に無い）と testing（develop にあって release に無い・直近）
+let relData = null, relBusy = false;
+async function loadReleases(force) {
+  if (relBusy) return;
+  if (!force && relData && Date.now() / 1000 - relData.at < 300) { renderReleases(); return; }
+  relBusy = true;
+  if (!relData) $("ft-rel").innerHTML = `<div class="none">取得中…（git fetch と Redmine で数秒かかります）</div>`;
+  $("ft-rel-at").textContent = "取得中…";
+  try {
+    const r = await fetch(`/api/releases${force ? "?refresh=1" : ""}`); const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    relData = d;
+  } catch (e) { $("ft-rel").innerHTML = `<div class="none">取れませんでした: ${esc(e.message)}</div>`; }
+  relBusy = false;
+  renderReleases();
+}
+function renderReleases() {
+  if (!relData) return;
+  const all = $("ft-rel-all").checked, pick = (l) => all ? l : l.filter((e) => e.mine);
+  const d = relData, day = (t) => new Date(t * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric" });
+  const usual = { staging: "ステージングへアップ", testing: "テスティングへアップ" };
+  const row = (k) => (e) => { const url = npIssueUrl("#" + e.id);
+    return `<div class="ft-row rel" title="${esc(`${e.status || "ステータス不明"}${e.assignee ? `・担当 ${e.assignee}` : ""}\nコミット: ${e.authors.join("・")}`)}">`
+      + (url ? `<a class="ft-id" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-fc="${esc(e.id)}" title="">#${esc(e.id)}</a>` : `<b class="ft-id" data-fc="${esc(e.id)}">#${esc(e.id)}</b>`)
+      + `${all && e.mine ? `<span class="me" title="自分のコミットを含む">自分</span>` : ""}<span class="s">${esc(e.subject || "（件名不明）")}</span>`
+      + e.repos.map((x) => `<span class="rp">${esc(x)}</span>`).join("")
+      + (e.status && e.status !== usual[k] ? `<span class="st" title="Redmine のステータスが帯と違います">${esc(e.status)}</span>` : "")
+      + `<span class="w">${esc(day(e.at))}</span></div>`; };
+  const lane = (k, name, note, list) => `<div class="ft-rel-band ${k}">${esc(name)} <small>${list.length} 件・${esc(note)}</small></div>`
+    + `<div class="ft-rel-list ${k}">${list.length ? list.map(row(k)).join("") : `<div class="none">ありません</div>`}</div>`;
+  $("ft-rel").innerHTML = lane("staging", "ステージング", "release にあって master に無い", pick(d.staging))
+    + lane("testing", "テスティング", `develop にあって release に無い・直近 ${d.testing_days} 日`, pick(d.testing))
+    + (d.errors && d.errors.length ? `<div class="none">${esc(d.errors.join(" / "))}</div>` : "");
+  $("ft-rel-at").textContent = `${new Date(d.at * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })} 時点`;
+}
+$("ft-rel-all").onchange = (e) => { e.stopPropagation(); renderReleases(); };
+$("ft-rel-reload").onclick = (e) => { e.stopPropagation(); loadReleases(true); };
 document.querySelector(".ft-bar").addEventListener("click", (e) => {
   const b = e.target.closest("[data-open]"); if (!b) return;
   ftShow(ftOpen === b.dataset.open ? "" : b.dataset.open);
