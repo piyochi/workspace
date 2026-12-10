@@ -3473,6 +3473,12 @@ def run_action(action, env, comp):
         with job_lock:
             job["output"] += f"⚠️  途中で止まりました: {e}\n"
     finally:
+        # 終わったらすぐ状態を取り直してから「終わった」にする（画面が終わりを見て取り直したとき、点が新しい状態になるように。
+        # 取り直さないと裏の 15 秒ごとの取得を待つので、ボタンは終わっても点の色が数十秒遅れて変わる）
+        try:
+            server_status_refresh()
+        except Exception as e:
+            print(f"{time.strftime('%F %T')} 開発サーバーの状態の取得に失敗: {e}", file=sys.stderr, flush=True)
         with job_lock:
             job.update(running=False, rc=rc, finished=time.time())
 
@@ -6077,7 +6083,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/api/run":
             return self.send_json({"error": "not found"}, 404)
         action, env, comp = req.get("action"), req.get("env"), req.get("comp", "all")
-        if action not in ACTIONS or env not in ENVS or comp not in COMPS:
+        # 全環境（env "all"）は停止だけ受け付ける（ヘッダーの全停止ボタン。起動・再起動を全部に出すとメモリが足りない）
+        all_down = env == "all" and action == "down" and comp == "all"
+        if action not in ACTIONS or (env not in ENVS and not all_down) or comp not in COMPS:
             return self.send_json({"error": "action / env / comp が不正です"}, 400)
         with job_lock:
             if job["running"]:

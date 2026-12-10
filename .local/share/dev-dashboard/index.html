@@ -35,6 +35,11 @@ header { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: -1
 .hsrv-env .dot { width: 7px; height: 7px; }
 .hsrv-env .dot:first-of-type { margin-left: 2px; }
 .hsrv-env:hover, .hsrv-env.open { color: var(--accent); }
+.hsrv-stopall { font-size: 10px; padding: 0 6px; line-height: 15px; border: 1px solid var(--line); border-radius: 4px;
+                background: var(--card); color: var(--muted); cursor: pointer; }
+.hsrv-stopall:hover:not(:disabled) { color: #fff; background: #dc2626; border-color: #dc2626; }
+.hsrv-stopall:disabled { opacity: .5; cursor: default; }
+.hsrv-stopall.busy { opacity: 1; color: #fff; background: #dc2626; border-color: #dc2626; }
 .hsrv-pop { position: fixed; z-index: 40; width: 340px; max-width: calc(100vw - 16px); max-height: calc(100vh - 90px); overflow-y: auto;
             background: var(--card); color: var(--text); border: 1px solid var(--line);
             border-radius: 8px; box-shadow: 0 6px 18px rgb(0 0 0 / .18); padding: 8px 10px; font-size: 12px; }
@@ -1021,7 +1026,8 @@ function renderHeadServers(s) {
     const cs = ["api", "app", "sqs"];
     return `<span class="hsrv-env ${cs.some((c) => comps[c]) ? "up" : ""}${hsrvPop && hsrvPop.dataset.env === env ? " open" : ""}" data-env="${env}" title="${env}: ${cs.map((c) => `${c} ${word(comps[c])}`).join("・")}">${env.replace("env", "")}${
       cs.map((c) => `<span class="dot ${comps[c] === "detached" ? "detached" : comps[c] ? "on" : ""}"></span>`).join("")}</span>`;
-  }).join("");
+  }).join("") + `<button type="button" class="hsrv-stopall" title="env1〜env6 の api / app / sqs を全部止める（sqs → app・api の順。実行ログは開発サーバー欄）"></button>`;
+  hsrvStopAllRender();
   renderHsrvPop();
 }
 const scrollToServers = () => {
@@ -1081,6 +1087,7 @@ function hsrvTodayHtml(env) {
   return `<details class="hsrv-pop-sec hsrv-pop-today" ${hsrvTodayOpen ? "open" : ""}><summary>今日のチケット（${rows.length}）</summary>${body}</details>`;
 }
 $("hsrv").onclick = (e) => {
+  if (e.target.closest(".hsrv-stopall")) { e.stopPropagation(); closeHsrvPop(); run("down", "all", "all"); return; }
   const chip = e.target.closest(".hsrv-env");
   if (!chip) { scrollToServers(); return; }
   e.stopPropagation();
@@ -1180,9 +1187,22 @@ $("h-nippo").addEventListener("click", () => $("np-open-today").click());
 // 実行ログ（local-server の出力）は普段は閉じておく。開閉はこのブラウザに記憶する
 let jobOpen = (() => { try { return localStorage.getItem("dd_job_open") === "1"; } catch (e) { return false; } })();
 
+// 全停止ボタンの文字: 実行中は「停止中… 済んだ数/全部」（env1〜6 × sqs・app・api の 18 か所）、終わってから 15 秒は結果
+function hsrvStopAllRender() {
+  const b = document.querySelector("#hsrv .hsrv-stopall");
+  if (!b) return;
+  const j = window.__job || {}, mine = String(j.target || "").startsWith("all ");
+  const done = ((j.output || "").match(/: (停止しました|すでに停止)/g) || []).length;
+  const recent = mine && !j.running && j.finished && Date.now() / 1000 - j.finished < 15;
+  b.disabled = !!j.running;
+  b.classList.toggle("busy", mine && !!j.running);
+  b.textContent = mine && j.running ? `停止中… ${done}/18` : recent ? (j.rc === 0 ? "✅ 全停止しました" : "⚠️ 失敗あり（実行ログ）") : "全停止";
+  if (recent) setTimeout(hsrvStopAllRender, 15000);
+}
 function renderJob(j) {
   window.__job = j;
   renderHsrvPop();
+  hsrvStopAllRender();
   if (!j.target) { $("job").innerHTML = ""; return; }
   const state = j.running ? "実行中…" : j.rc === 0 ? "✅ 完了" : "⚠️ 失敗あり";
   $("job").innerHTML = `<details class="job-log"${jobOpen ? " open" : ""}><summary>実行ログ <span class="job-state">${esc(j.target)}: ${state}</span></summary><pre>${esc(j.output)}</pre></details>`;
@@ -1205,12 +1225,14 @@ const ACTION_NAMES = { up: "起動", down: "停止", restart: "再起動" };
 async function run(action, env, comp) {
   comp = comp || $(`sel-${env}`).value;
   const what = comp === "all" ? "api / app / sqs 全部" : comp;
-  if (!confirm(`${env} の ${what} を${ACTION_NAMES[action]}します。よろしいですか？`)) return;
+  const msg = env === "all" ? "全環境（env1〜env6）の api / app / sqs を全部停止します。よろしいですか？"
+    : `${env} の ${what} を${ACTION_NAMES[action]}します。よろしいですか？`;
+  if (!confirm(msg)) return;
   const res = await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" }, body: JSON.stringify({ action, env, comp }) });
   const d = await res.json();
   if (!res.ok) { alert(d.error || "失敗しました"); return; }
   document.querySelectorAll("button[data-env]").forEach((b) => b.disabled = true);
-  window.__job = { running: true, target: `${env} ${comp}` }; renderHsrvPop();
+  window.__job = { running: true, target: `${env} ${comp}` }; renderHsrvPop(); hsrvStopAllRender();
   if (!jobPolling) jobPolling = setInterval(pollJob, 1500);
   pollJob();
 }
