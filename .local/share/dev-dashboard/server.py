@@ -20,6 +20,8 @@
   GET  /api/tickets  … 「チケット」欄: 担当＋レビューで相手に渡した・返した PR＋/na-order の固定。誰の番か（turn）・理由・固定の順位・隠したか
   GET  /api/releases … 下のメニューの「リリース」: staging（release − master）と testing（develop − release・直近30日）の refs #番号
   POST /api/tickets/hide … 「チケット」欄の ×（{"ticket", "sig", "on"}。自分の番に変わったら自動で戻る）
+  POST /api/tickets/seen … 下のメニューの「チケット」の新着を見たことにする（{"ids": [...]}。記録は cache/tickets_new.json で全ブラウザ共通）
+  POST /api/tickets/new/import … ブラウザの localStorage に残っていた以前の新着の記録を1回だけ取り込む（{"log": [...]}）
   POST /api/watch/remove … 監視から1件外す（{"ticket": 番号}。/na-order -番号 と同じ。order.json から消す）
   GET  /api/history  … 1 チケットを全期間で探す（Claude・Codex の記録全部と各環境の git のコミット）
   POST /api/link     … [n] の枠の連動先（@link_slot。「2,4」のように複数可）を付ける・外す
@@ -2724,7 +2726,121 @@ def tickets_view(force=False):
     if keep_hidden != hidden:
         with tickets_lock:
             tickets_hidden_save(keep_hidden)
-    return {"fetched_at": rv["fetched_at"], "pr_at": rv.get("pr_at"), "review_at": review_cache["at"], "order": order, "items": items}
+    return {"fetched_at": rv["fetched_at"], "pr_at": rv.get("pr_at"), "review_at": review_cache["at"], "order": order, "items": items,
+            **tknew_update(items)}
+
+
+# ---- 下のメニューの「チケット」の新着（2026-12-11〜 サーバーで判定する）----
+# 以前はブラウザの localStorage に「見た状態」と記録を持っていたため、スマホと PC・開いた URL ごとに時刻と中身が違った
+# （2026-12-11 ユーザー「環境によって時間とか中身も変わる」）。ここで1か所に持ち、どのブラウザからでも同じにする。
+# 判定は一覧を作るたび（画面の取得と tknew_loop の60秒ごと）に行うので、ブラウザを開いていない間の変化も拾う
+TKNEW_FILE = os.path.join(CACHE, "tickets_new.json")
+tknew_lock = threading.Lock()
+
+
+def _tknew_kind(i, s):
+    if i.get("hidden") or i.get("turn") != "me":
+        return ""
+    if not s:
+        return "新規"
+    if s.get("t") != "me":
+        return "戻り"
+    added = [r["kind"] for r in i.get("reasons") or [] if r["kind"] not in (s.get("k") or [])]
+    if "review_req" in added:
+        return "レビュー依頼"
+    if "assigned" in added:
+        return "担当に"
+    return ""
+
+
+def _tknew_seen_of(i):
+    return {"t": i.get("turn"), "k": [r["kind"] for r in i.get("reasons") or []], "at": time.time() * 1000}
+
+
+def tknew_update(items):
+    """新着（番号 -> 種類）と記録（古い順・最大30件）を返す。新着でないものは今の状態を「見た」にする（相手の番へ移ったのも覚えて戻りを拾う）。"""
+    with tknew_lock:
+        st = _json_load(TKNEW_FILE, None)
+        first = st is None
+        st = st or {"seen": {}, "log": [], "new": {}}
+        seen, log, new = st.setdefault("seen", {}), st.setdefault("log", []), {}
+        by_id = {str(i["id"]): i for i in items}
+        for n, i in by_id.items():
+            k = "" if first else (st.get("new", {}).get(n) or _tknew_kind(i, seen.get(n)))
+            # 新着のまま残っていても、自分の番でなくなった・隠したものは新着から外す
+            if k and (i.get("hidden") or i.get("turn") != "me"):
+                k = ""
+            if k:
+                new[n] = k
+            else:
+                seen[n] = _tknew_seen_of(i)
+        now = time.time() * 1000
+        for n, k in new.items():
+            if not any(e["id"] == n and e["kind"] == k and not e.get("seen") for e in log):
+                i = by_id[n]
+                log.append({"id": n, "kind": k, "at": now, "seen": False, "subject": i.get("subject") or "", "priority": i.get("priority") or ""})
+        for e in log:  # 一覧から消えたときも件名を出せるよう、今ある分の件名・優先度を写しておく
+            i = by_id.get(e["id"])
+            if i:
+                e["subject"], e["priority"] = i.get("subject") or "", i.get("priority") or ""
+        for n in list(seen):  # 60 日出てこない番号は忘れる
+            if n not in by_id and now - (seen[n].get("at") or 0) > 60 * 86400000:
+                del seen[n]
+        st.update(seen=seen, log=log[-30:], new=new)
+        if st != _json_load(TKNEW_FILE, None):
+            _json_save(TKNEW_FILE, st)
+        return {"new": new, "log": st["log"], "log_imported": bool(st.get("imported"))}
+
+
+def tknew_mark_seen(ids):
+    with tknew_lock:
+        st = _json_load(TKNEW_FILE, {"seen": {}, "log": [], "new": {}})
+        want, items = set(ids), {str(i["id"]): i for i in (view_tickets_last.get("items") or [])}
+        for n in want:
+            st.get("new", {}).pop(n, None)
+            if n in items:
+                st.setdefault("seen", {})[n] = _tknew_seen_of(items[n])
+        for e in st.get("log", []):
+            if e["id"] in want:
+                e["seen"] = True
+        _json_save(TKNEW_FILE, st)
+        return {"new": st.get("new", {}), "log": st.get("log", [])}
+
+
+def tknew_import(entries):
+    """以前ブラウザに残っていた記録を1回だけ取り込む（同じ番号・種類・時刻は重ねない）。"""
+    with tknew_lock:
+        st = _json_load(TKNEW_FILE, {"seen": {}, "log": [], "new": {}})
+        if st.get("imported"):
+            return {"new": st.get("new", {}), "log": st.get("log", [])}
+        have = {(e["id"], e["kind"]) for e in st.get("log", [])}
+        add = []
+        for e in entries[-30:]:
+            if not isinstance(e, dict) or not re.fullmatch(r"\d{4,6}", str(e.get("id") or "")):
+                continue
+            key = (str(e["id"]), str(e.get("kind") or ""))
+            if key in have:
+                continue
+            add.append({"id": key[0], "kind": key[1][:20], "at": float(e.get("at") or 0), "seen": True,
+                        "subject": str(e.get("subject") or "")[:200], "priority": str(e.get("priority") or "")[:20]})
+        st["log"] = sorted(st.get("log", []) + add, key=lambda e: e.get("at") or 0)[-30:]
+        st["imported"] = True
+        _json_save(TKNEW_FILE, st)
+        return {"new": st.get("new", {}), "log": st["log"]}
+
+
+view_tickets_last = {}
+
+
+def tknew_loop():
+    while True:
+        time.sleep(60)
+        try:
+            d = tickets_view(False)
+            if "error" not in d:
+                view_tickets_last.update(d)
+        except Exception as e:
+            print(f"{time.strftime('%F %T')} チケットの新着の判定に失敗: {e}", file=sys.stderr, flush=True)
 
 
 def tickets_hide(n, sig, on):
@@ -5848,7 +5964,10 @@ class Handler(BaseHTTPRequestHandler):
             if force:
                 redmine_cache["at"] = 0
                 related_cache["at"] = 0
-            self.send_json(tickets_view(force))
+            d = tickets_view(force)
+            if "error" not in d:
+                view_tickets_last.update(d)
+            self.send_json(d)
         elif self.path == "/api/watch":
             only = self.query.get("tickets", [""])[0]
             if only:  # 確かめる用: 固定の順を使わず、指定した番号で判定する（記録・通知はしない）
@@ -5951,6 +6070,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "チケット番号が不正です"}, 400)
             tickets_hide(n, str(req.get("sig") or ""), req.get("on", True) is not False)
             return self.send_json({"ok": True})
+        if self.path == "/api/tickets/seen":  # 下のメニューの「チケット」の新着を見たことにする（{"ids": [...]}）
+            ids = [str(x) for x in req.get("ids") or [] if re.fullmatch(r"\d{4,6}", str(x))]
+            return self.send_json(tknew_mark_seen(ids))
+        if self.path == "/api/tickets/new/import":  # ブラウザに残っていた以前の記録を1回だけ取り込む
+            log = req.get("log")
+            return self.send_json(tknew_import(log if isinstance(log, list) else []))
         if self.path == "/api/watch/remove":  # 監視の行の 🗑（/na-order -番号 と同じ）
             n = str(req.get("ticket") or "")
             if not re.fullmatch(r"\d{4,6}", n):
@@ -6107,6 +6232,7 @@ def main():
     threading.Thread(target=pane_label_loop, daemon=True).start()
     threading.Thread(target=today_loop, daemon=True).start()
     threading.Thread(target=pr_loop, daemon=True).start()
+    threading.Thread(target=tknew_loop, daemon=True).start()
     threading.Thread(target=watch_loop, daemon=True).start()
     threading.Thread(target=server_status_loop, daemon=True).start()
     threading.Thread(target=model_switch_loop, daemon=True).start()

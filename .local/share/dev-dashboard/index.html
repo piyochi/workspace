@@ -733,6 +733,16 @@ button.rm-st:hover { border-color: var(--accent); color: var(--accent); }
 .tk-turn { flex: none; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .tk-x { flex: none; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; padding: 0 4px; }
 .tk-x:hover { color: var(--bad); }
+/* スマホ幅では、長いステータス（テスティングへアップ など）と「相手の番（担当）」を省略して、チケット番号と件名を押し出さない
+   （2026-12-11 ユーザー「テスティングへアップってテキストが長すぎてチケット番号すら見切れてる」）。全文は押したときの選択欄・title で見る */
+@media (max-width: 640px) {
+  /* 件名は2行目に回し、1行目は番号・優先度・ステータス・相手の番だけにする */
+  .tk-head { flex-wrap: wrap; row-gap: 2px; }
+  .tk-head .tk-subj { order: 10; flex: 1 1 100%; padding-left: 32px; }
+  .tk-head button.rm-st, .rm-head button.rm-st { flex: 0 1 auto; min-width: 3em; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+  .tk-turn { flex: 0 1 auto; min-width: 0; max-width: 8em; overflow: hidden; text-overflow: ellipsis; }
+  .tk-head .tk-x { margin-left: auto; }
+}
 .tk-sub { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 2px 0 0 32px; font-size: 11px; color: var(--muted); }
 .tk-rs.me { color: var(--bad); font-weight: 600; }
 .tk-rs a { color: inherit; }
@@ -2279,7 +2289,7 @@ const RM_PRI_ORDER = ["低め", "通常", "高め", "急いで", "今すぐ"];  
 let rmSt = null;  // ステータスを変更中のチケット: {id, loading, statuses, current, saving, error}
 function rmStatusHtml(i) {
   if (!rmSt || rmSt.id !== i.id) {
-    return i.status ? `<button class="rm-st" data-id="${i.id}" title="押すとステータスを変更できます">${esc(i.status)}</button>` : "";
+    return i.status ? `<button class="rm-st" data-id="${i.id}" title="${esc(i.status)}（押すとステータスを変更できます）">${esc(i.status)}</button>` : "";
   }
   const x = `<button class="rm-st-x" title="やめる">×</button>`;
   if (rmSt.loading) return `<span class="rm-st-edit">選べるステータスを取得中…</span>`;
@@ -4843,66 +4853,42 @@ async function tkAct(a, b) {
 // ---- チケットの新着（2026-12-09 ユーザー「下のメニューにチケット。新着があれば分かるように。戻りとか新規依頼とか」）----
 // 自分の番のチケットのうち、前に見たときから「新しく出てきた」「相手の番から戻ってきた」「レビュー依頼が増えた」ものを新着にする。
 // 見た状態（番と理由の種類）はこのブラウザに覚える。最初に開いたときは全部を見たことにする。新着は「全部見た」か一覧の行を押すまで残す
-var tkNew = {};
+// 2026-12-11〜 新着の判定・見た状態・記録はサーバー（cache/tickets_new.json）が持つ。以前は localStorage に持っていたため、
+// スマホと PC・開いた URL ごとに時刻と中身が違った（ユーザー「環境によって時間とか中身も変わる」）。/api/tickets の new・log を表示するだけ
+var tkNew = {}, tkLog = [];
 // 新着の記録（下のメニューに最新10件を出したままにする（12-10 に5件から10件へ）。見たものは件数から外す。2026-12-09 ユーザー「最新5件は表示したままにして。一度でも見たら件数は減らしていい」）
-function tkLogLoad() { try { return JSON.parse(localStorage.getItem("dd_tk_log") || "[]"); } catch (e) { return []; } }
-function tkLogSave(v) { try { localStorage.setItem("dd_tk_log", JSON.stringify(v.slice(-30))); } catch (e) { /* 覚えられなくても今の画面では出る */ } }
-function tkSeenLoad() { try { return JSON.parse(localStorage.getItem("dd_tk_seen") || "null"); } catch (e) { return null; } }
-function tkSeenSave(v) { try { localStorage.setItem("dd_tk_seen", JSON.stringify(v)); } catch (e) { /* 覚えられなければ毎回新着なし */ } }
-const tkSeenOf = (i) => ({ t: i.turn, k: (i.reasons || []).map((r) => r.kind), at: Date.now() });
-function tkNewKind(i, s) {
-  if (i.hidden || i.turn !== "me") return "";
-  if (!s) return "新規";
-  if (s.t !== "me") return "戻り";
-  const added = (i.reasons || []).map((r) => r.kind).filter((k) => !s.k.includes(k));
-  if (added.includes("review_req")) return "レビュー依頼";
-  if (added.includes("assigned")) return "担当に";
-  return "";
-}
 function tkCheckNew() {
-  let seen = tkSeenLoad();
-  const first = !seen; seen = seen || {};
-  tkNew = {};
-  for (const i of tkData.items) {
-    const k = first ? "" : tkNewKind(i, seen[i.id]);
-    if (k) tkNew[i.id] = k; else seen[i.id] = tkSeenOf(i);  // 新着でないものは今の状態を「見た」にする（相手の番へ移ったのも覚えて、戻りを拾う）
-  }
-  // 新しく出てきた新着を記録に足す（同じ番号・同じ種類のまだ見ていないものがあれば足さない）
-  const log = tkLogLoad();
-  for (const [id, kind] of Object.entries(tkNew)) {
-    if (!log.some((e) => e.id === String(id) && e.kind === kind && !e.seen)) { const it = tkItem(id); log.push({ id: String(id), kind, at: Date.now(), seen: false, subject: it ? it.subject : "", priority: it ? it.priority : "" }); }
-  }
-  tkLogSave(log);
-  const now = Date.now(), ids = new Set(tkData.items.map((i) => String(i.id)));
-  for (const id of Object.keys(seen)) if (!ids.has(id) && now - (seen[id].at || 0) > 60 * 86400000) delete seen[id];  // 60 日出てこない番号は忘れる
-  tkSeenSave(seen);
+  tkNew = tkData.new || {}; tkLog = tkData.log || [];
+  // 以前このブラウザに残っていた記録を、サーバーへ1回だけ渡して消す（サーバーが取り込み済みなら消すだけ）
+  let old = null; try { old = JSON.parse(localStorage.getItem("dd_tk_log") || "null"); } catch (e) {}
+  const dropOld = () => { try { localStorage.removeItem("dd_tk_log"); localStorage.removeItem("dd_tk_seen"); } catch (e) {} };
+  if (old && old.length && !tkData.log_imported) {
+    fetch("/api/tickets/new/import", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" }, body: JSON.stringify({ log: old }) })
+      .then((r) => r.ok ? r.json() : null).then((d) => { if (!d) return; dropOld(); tkNew = d.new || tkNew; tkLog = d.log || tkLog; renderFtTickets(); }).catch(() => {});
+  } else if (old) dropOld();
   renderFtTickets();
 }
 function tkMarkSeen(ids) {
-  const seen = tkSeenLoad() || {};
-  for (const id of ids) { const i = tkItem(id); if (i) seen[i.id] = tkSeenOf(i); delete tkNew[id]; }
-  tkSeenSave(seen);
   const want = new Set(ids.map(String));
-  tkLogSave(tkLogLoad().map((e) => want.has(e.id) ? { ...e, seen: true } : e));
+  for (const id of want) delete tkNew[id];
+  tkLog = tkLog.map((e) => want.has(e.id) ? { ...e, seen: true } : e);
   renderFtTickets(); renderTickets();
+  fetch("/api/tickets/seen", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" }, body: JSON.stringify({ ids: [...want] }) })
+    .then((r) => r.ok ? r.json() : null).then((d) => { if (!d) return; tkNew = d.new || {}; tkLog = d.log || []; renderFtTickets(); renderTickets(); }).catch(() => {});
 }
-const ftSubjAsked = new Set();
+const ftSubjAsked = new Set(), ftSubj = {};
 function renderFtTickets() {
   const ids = Object.keys(tkNew), bd = $("ft-badge-tk");
   bd.textContent = ids.length || ""; bd.hidden = !ids.length;
   bd.parentNode.title = ids.length ? `チケットの新着 ${ids.length} 件` : "チケットの新着はありません";
-  // 見ていないものは全部、見たものは新しい順に合わせて10件になるまで出す
-  // 一覧から消えたときも件名を出せるように、今ある分の件名・優先度を記録に写しておく
-  const all = tkLogLoad(); let upd = false;
-  for (const e of all) { const it = tkItem(e.id); if (it && (e.subject !== it.subject || e.priority !== it.priority)) { e.subject = it.subject; e.priority = it.priority; upd = true; } }
-  if (upd) tkLogSave(all);
-  // 一覧に無く件名も記録に無いもの（件名を写す前の記録）は、Redmine から1回だけ取る
+  // 見ていないものは全部、見たものは新しい順に合わせて10件になるまで出す（件名・優先度はサーバーが記録に写している）
+  const all = tkLog.map((e) => (!e.subject && ftSubj[e.id] ? { ...e, subject: ftSubj[e.id] } : e));
+  // 一覧に無く件名も記録に無いもの（件名を写す前の記録）は、Redmine から1回だけ取る（この画面の間だけ覚える）
   for (const e of all) if (!tkItem(e.id) && !e.subject && !ftSubjAsked.has(e.id)) {
     ftSubjAsked.add(e.id);
     fetch(`/api/redmine/issue?ticket=${encodeURIComponent(e.id)}`).then((r) => r.ok ? r.json() : null).then((d) => {
       if (!d || !d.subject) return;
-      const l = tkLogLoad(); for (const x of l) if (x.id === e.id && !x.subject) x.subject = d.subject;
-      tkLogSave(l); renderFtTickets();
+      ftSubj[e.id] = d.subject; renderFtTickets();
     }).catch(() => {});
   }
   const log = all.slice().reverse(), unseen = log.filter((e) => !e.seen);
