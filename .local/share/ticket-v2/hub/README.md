@@ -69,7 +69,7 @@
   - 通知（状態が変わったときだけ。固定した直後とダッシュボードの起動直後は今の状態を記録するだけ）:
     - tmux のステータス行の右に「確認待ち N」（`@hub_attention`。セッションの `status-right` の先頭に書式を足す。tmuxp を読み直して消えても次の判定で足し直す）
     - tmux の各クライアントに数秒のメッセージ（`display-message`）
-    - Slack DM（`~/.claude/hooks/slack-dm.sh`）: 確認待ちに変わったとき・レビュー依頼が来た／修正依頼が付いたとき
+    - Slack DM（`~/.claude/hooks/slack-dm.sh`）: 確認待ちに変わったとき・レビュー依頼が来た／修正依頼が付いたとき。**`/na-slack-dm off` の間は送らない**（server.py の `slack_dm_enabled()` が `hub/slack_dm.json` を読む。2026-12-10）
     - 前回の状態は `hub/watch_notify.json`（watch*.json は copy-to-workspace / copy-to-home の対象外）
   - 確かめるときは `/api/watch?tickets=14926,14747`（固定の順を使わず判定だけ。記録・通知はしない）
 - 自動の依頼（2026-11-25〜。B 次のスキル・C 資料の後のコミット・F レビュー）。判定と送信はダッシュボードの同じ常駐ループ（1回に1件。送信は `na_to.py` なので、偶数枠・処理中・入力欄に文字がある枠・本番系の枠には送らない）
@@ -135,11 +135,12 @@
   - 手順は個人スキル `~/.claude/skills/ct-ship`・`ct-ship-loop`・`ct-finish`・`ct-pr-turn` の「開発用サーバーの順番待ち」の節に書いた（チーム共有の ct-analyze は書き換えず、依頼文で伝える）。編集前の控えは `~/.claude/tmp/skill-backup-20261125-docker/`
   - 見る: **`/na-server-status`**（hook の文。使用中・経過時間・最後の wait・譲るまでの残り・順番待ち・各環境のサーバー・直近6件の記録・枠の番号と状態。`/na-server-status release 番号` で使用中・順番待ちから外す。2026-11-26〜）・`hub_docker.py status`・監視欄の先頭・/na-watch の2行目。状態は `hub/docker.json`・`docker.lock`（copy の対象外）
 - 開発ダッシュボードのメモを hub から触る: **`/na-memo`**（2026-12-08〜。hook の文。会話を消費しない。本体 `hub/bin/hub_memo.py`、ダッシュボードの /api/memo を通す）
-  - `/na-memo`（見出しの一覧）・`/na-memo #番号`（そのまとまりを表示）・`/na-memo #番号 本文`（1行足す。見出しが無ければ「#番号: 件名 -----」をチケットの見出しの一番上に作る）・`/na-memo 見出し: 本文`（無ければいちばん下に作る）・`/na-memo 本文`（先頭の見出しに足す）・`/na-memo del #番号|見出し: 文字`（1行に決まるときだけ消す）・`/na-memo drop #番号|見出し:`（見出しごと消し、中身を画面に出す）
+  - `/na-memo`（見出しの一覧）・`/na-memo #番号`（そのまとまりを表示）・`/na-memo #番号 本文`（1行足す。見出しが無ければ「#番号: 件名 -----」をチケットの見出しの一番上に作る）・`/na-memo 見出し: 本文`（無ければいちばん下に作る）・`/na-memo 本文`（先頭の見出しに足す）・`/na-memo del #番号|見出し: 文字`（1行に決まるときだけ消す）・`/na-memo drop #番号|見出し:`（見出しごと消し、中身を画面に出す）・**`/na-memo ai #番号 本文`**（AI の処理の記録。チケットごとに「🤖 MM/DD HH:MM …」の1行だけを持ち、毎回置き換える。無ければ状態・ブランチ・URL の行の後ろに作る。人が書いた行には触らない。2026-12-09 ユーザー「更新じゃなくて追記されてる。毎回更新するようにして」。hub の Claude はチケットの進み具合をメモに残すとき、日付つきの行を足さずにこれを使う）
 - 枠の Claude の報告をチケットごとに見る: **`/na-progress`**（2026-12-09〜。hook の文。会話を消費しない。本体 `hub/bin/hub_progress.py`）
   - 記録は `hub/progress/<番号>.md`。個人の `~/.claude/settings.json` の Stop hook（`hub_progress.py hook`）が、Claude が返事を終えるたびに最後の文章を、枠のチケット（@ai_label の「#番号」→ 無ければ feature/番号）のファイルに足す。同じ枠・同じ会話が続けて書いたときは最新の1件に置き換え、1チケット30件まで。~/www/ticket_v2* の外・チケットが分からない枠（hub）・Codex は残さない
   - `/na-progress`（固定の順で各チケットの最新の1行目）・`/na-progress 番号`（最近5件）・`/na-progress 番号 all`（全件）。開発ダッシュボードの #番号の吹き出しにも「進捗」として出る
   - 開いている画面と書き込みがぶつかったら（409）、読み直して1回だけやり直す
+- PC を立ち上げた後の12枠の起動: **`/na-boot`**（2026-12-10〜。本体 `hub/bin/hub_boot.py`）。シェルのままの枠だけ monitor.txt のコマンドで起動し、~/.claude.json に各環境と ticket_v2・ticket_v2_api の信頼済みの記録が無ければ足す（環境5・6で毎回「Adding a new directory」が出ていた）。タイトルは各環境の最新の会話から最後のチケットを判定して奇数・偶数の両枠に付ける。`/na-boot title`（タイトルだけ）・`/na-boot dry`
 - 各環境の ticket_v2_project を一元管理: **`/na-ws`**（2026-12-09〜。hook の文。会話を消費しない。本体 `hub/bin/hub_ws.py`）
   - `/na-ws`（全環境を fetch して未 push・未コミット・遅れをチケット別に）・`/na-ws 番号`・`/na-ws push 番号 [env]`（そのチケットのコミットだけを origin/release の上に積み直して push し、元の環境を pull --rebase --autostash）・`/na-ws commit 番号 [env] [メッセージ]`・`/na-ws pull [env|all]`。処理中の環境は飛ばす（force で実行）。混ざったコミット・ぶつかりは止める。force push はしない
   - 開発ダッシュボードのチケット欄・#番号の吹き出しにも、そのチケットの未 push・未コミットが出る
@@ -169,3 +170,5 @@
 - `/na-next`・`/na-go` は、送る前にダッシュボード（server.py の `area_overlap`）が、送るチケットの `feature/<番号>` の変更ファイルと、自分の開いているほかの PR の変更ファイルを照合する。決済・カート・座席の領域（app/・lib/ の下でパスに cart・smbc・payment・reservation・seat・lottery を含む）で重なれば ⛔ で止め、重なった PR とファイルを出す。承知で送るときは `overlap` を付ける。feature ブランチが無いチケットは照合しない。PR の一覧は5分キャッシュ
 - 修正依頼（CHANGES_REQUESTED）の回数を PR ごとに取り（15分キャッシュ・server.py の `cr_count`）、watch.json の `prs[].cr` に入れる。/na-watch・ポップアップ（2回以上は赤）・hub_slots・ダッシュボードの監視欄・/na-progress の一覧に「修正依頼 N 回」を出す
 - 背景: ユーザー「戻りすぎ」。点検表は `~/.local/share/ticket-v2/review-patterns.md`、枠側の決まりは個人の CLAUDE.md「PR を出す前の確かめと、戻りへの対応」と `~/.codex/AGENTS.md`、hub の扱いはメモリ feedback_hub_done_gate.md
+
+- `/na-slack-dm on|off`: 席を外す間の Slack DM 報告と返信の受け取り（2分ごと）を切り替える。状態は `hub/slack_dm.json`

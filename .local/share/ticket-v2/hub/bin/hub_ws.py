@@ -6,13 +6,18 @@ workspace は常に release（個人の決まり）。push はこのコマンド
 
   /na-ws                          全環境の状態（fetch してから。未 push・未コミット・遅れ・チケット別）
   /na-ws 15387                    そのチケットの、環境ごとの未 push のコミットと未コミットのファイル
-  /na-ws push 15387 [env1]        そのチケットの未 push のコミットだけを push（origin/release の上に一時 worktree で積み直して push →
+  /na-ws push 15387 [env1]        （env を書かなければ docs）そのチケットの未 push のコミットだけを push（origin/release の上に一時 worktree で積み直して push →
                                   元の環境を pull --rebase --autostash して push 済みの分を消す）。別のチケットと混ざったコミットがあれば止める
   /na-ws commit 15387 [env1] [メッセージ]   そのチケットの未コミットのファイル（docs/issues/*/15387_*）だけをコミット（push はしない）
   /na-ws pull [env1|all]          release の環境を pull --rebase --autostash（既定は all。ぶつかったら元に戻して止める）
   force を付けると、その環境の Claude・Codex が処理中でも動かす（既定は処理中の環境は飛ばす）
 
 単体でも動く: python3 hub_ws.py [引数…]。開発ダッシュボードは status_all(fetch=False) を使う。
+
+2026-12-12 から: issue docs とスキルの直しは共有用の clone ~/www/ticket_v2_docs（env 名は docs）だけでコミット・push する。
+環境1〜6の docs/issues は ticket_v2_docs/docs/issues へのシンボリックリンク（sparse-checkout で docs/issues を外し、
+sparse.expectFilesOutsideOfPatterns=true・.git/info/exclude に /docs/issues）。docs から push したら環境1〜6を pull する。
+環境の docs/issues がリンクでなくなっていたら一覧に ⚠ を出す。
 """
 import concurrent.futures
 import os
@@ -24,7 +29,9 @@ import tempfile
 
 WWW = os.path.expanduser("~/www")
 ENVS = [("env1", "ticket_v2"), ("env2", "ticket_v2_second"), ("env3", "ticket_v2_third"),
-        ("env4", "ticket_v2_fourth"), ("env5", "ticket_v2_fifth"), ("env6", "ticket_v2_sixth")]
+        ("env4", "ticket_v2_fourth"), ("env5", "ticket_v2_fifth"), ("env6", "ticket_v2_sixth"),
+        ("docs", "ticket_v2_docs")]
+DOCS_DIR = os.path.join(WWW, "ticket_v2_docs")
 BRANCH = "release"
 DOC = re.compile(r"^docs/issues/(?:active|archive)/(\d{4,6})_")
 REFS = re.compile(r"#(\d{4,6})(?!\d)")
@@ -46,7 +53,7 @@ def env_path(env):
     for e, d in ENVS:
         if env in (e, d):
             return e, os.path.join(WWW, d)
-    raise Refuse(f"環境が分かりません: {env}（env1〜env6）")
+    raise Refuse(f"環境が分かりません: {env}（env1〜env6・docs）")
 
 
 def file_ticket(path):
@@ -78,6 +85,8 @@ def status_env(env, path, fetch=False):
     if fetch:
         git(path, "fetch", "-q", "origin", BRANCH, timeout=60)
     st["branch"] = git(path, "branch", "--show-current").stdout.strip()
+    link = os.path.join(path, "docs", "issues")
+    st["unlinked"] = env != "docs" and not (os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(DOCS_DIR, "docs", "issues")))
     st["rebasing"] = any(os.path.exists(os.path.join(path, ".git", d)) for d in ("rebase-merge", "rebase-apply"))
     lr = git(path, "rev-list", "--left-right", "--count", f"origin/{BRANCH}...HEAD").stdout.split()
     st["behind"], st["ahead"] = (int(lr[0]), int(lr[1])) if len(lr) == 2 else (0, 0)
@@ -106,7 +115,7 @@ def status_env(env, path, fetch=False):
 
 
 def status_all(fetch=False):
-    with concurrent.futures.ThreadPoolExecutor(6) as ex:
+    with concurrent.futures.ThreadPoolExecutor(len(ENVS)) as ex:
         return list(ex.map(lambda e: status_env(e[0], os.path.join(WWW, e[1]), fetch), ENVS))
 
 
@@ -137,6 +146,8 @@ def _line(s, busy):
         flags.append(f"⚠ ブランチ {s['branch'] or '(detached)'}")
     if s["rebasing"]:
         flags.append("⚠ rebase の途中")
+    if s.get("unlinked"):
+        flags.append("⚠ docs/issues が ticket_v2_docs へのリンクではない")
     if s["ahead"]:
         flags.append(f"未push {s['ahead']}")
     if s["dirty"]:
@@ -157,12 +168,13 @@ def _line(s, busy):
 
 def show_all():
     states, busy = status_all(fetch=True), busy_envs()
-    return "ticket_v2_project（各環境の workspace・fetch 済み）\n" + "\n".join(_line(s, busy) for s in states)
+    return "ticket_v2_project（docs＝issue docs とスキルをコミットする共有用の clone・env1〜6＝各環境の workspace・fetch 済み）\n" + "\n".join(_line(s, busy) for s in states)
 
 
 def show_ticket(n):
     states = status_all(fetch=True)
     rows = [f"#{n} の ticket_v2_project"]
+    todo = []  # 環境ごとに次に打つコマンド（未コミットがあれば commit → push の順）
     for s in states:
         if not s.get("ok"):
             continue
@@ -176,10 +188,13 @@ def show_ticket(n):
             rows.append(f"   ↑ 未push {c['sha'][:8]} {c['subject'][:80]}" + (f"（⚠ #{' #'.join(mixed)} と混在）" if mixed else ""))
         for d in ds:
             rows.append(f"   ✎ 未コミット {d['code']} {d['path']}")
+        if ds:
+            todo.append(f"/na-ws commit {n} {s['env']}")
+        todo.append(f"/na-ws push {n} {s['env']}")
     if len(rows) == 1:
         rows.append("どの環境にも未 push・未コミットはありません")
     else:
-        rows.append(f"→ /na-ws commit {n} [env]・/na-ws push {n} [env]")
+        rows.append("→ この順に打つ: " + " → ".join(todo))
     return "\n".join(rows)
 
 
@@ -298,6 +313,8 @@ def do_push(n, env, force):
         left = [d for d in s["dirty"] if d["ticket"] == n]
         if left:
             out.append(f"   ⚠ #{n} の未コミットが {len(left)} 件残っています（/na-ws commit {n} {e} の後にもう一度 push）")
+        if e == "docs":  # 各環境の .claude/ などを最新にする（docs/issues はリンクなので元から同じ）
+            out.append("   環境1〜6: " + do_pull("all", force).replace("\n", " / "))
     return "\n".join(out) or f"#{n} の未 push のコミットはありません"
 
 
@@ -313,7 +330,7 @@ def run(args):
         return show_all()
     sub = args[0]
     num = lambda a: re.sub(r"\D", "", a) if re.fullmatch(r"[#＃]?\d{4,6}", a or "") else ""
-    envarg = lambda a: a if re.fullmatch(r"env[1-6]", a or "") else ""
+    envarg = lambda a: a if re.fullmatch(r"env[1-6]|docs", a or "") else ""
     if num(sub):
         return show_ticket(num(sub))
     if sub == "pull":
@@ -321,9 +338,11 @@ def run(args):
     if sub in ("push", "commit") and len(args) > 1 and num(args[1]):
         n = num(args[1])
         env = envarg(args[2]) if len(args) > 2 else ""
+        if not env:  # 環境を書かなければ共有用の clone（2026-12-12 ユーザー「何も書かなかったら docs にしない？」）
+            env = "docs"
         if sub == "push":
             return do_push(n, env, force)
-        msg = " ".join(args[3:] if env else args[2:]).strip()
+        msg = " ".join(args[3:] if len(args) > 2 and envarg(args[2]) else args[2:]).strip()
         return do_commit(n, env, msg, force)
     raise Refuse(USAGE)
 

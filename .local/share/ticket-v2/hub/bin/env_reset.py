@@ -72,7 +72,17 @@ def check_workspace(ws):
     if dirty:
         files = [l[3:] for l in dirty.splitlines()]
         out.append(f"未コミットの変更 {len(files)} ファイル: " + "、".join(files[:4]) + (" ほか" if len(files) > 4 else ""))
-    return "workspace: " + ("／".join(out) if out else "push 漏れなし")
+    link = os.path.join(ws, "docs", "issues")
+    if not os.path.islink(link):
+        out.append("⚠️ docs/issues が ~/www/ticket_v2_docs へのリンクではありません")
+    res = "workspace: " + ("／".join(out) if out else "push 漏れなし")
+    docs = os.path.expanduser("~/www/ticket_v2_docs")  # issue docs・スキルの直しをコミットする共有用の clone（2026-12-12〜）
+    if os.path.isdir(os.path.join(docs, ".git")):
+        _, n = git(docs, "rev-list", "--count", "origin/release..release")
+        _, d = git(docs, "status", "--porcelain")
+        if (n and n != "0") or d:
+            res += f"　ticket_v2_docs: 未push {n or 0}・未コミット {len(d.splitlines()) if d else 0}（/na-ws で確認）"
+    return res
 
 
 def main():

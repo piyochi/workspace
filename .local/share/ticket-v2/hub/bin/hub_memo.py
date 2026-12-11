@@ -11,6 +11,7 @@
   /na-memo 本文                  先頭の見出しのまとまりの末尾に1行足す
   /na-memo del #15306 文字       そのまとまりで「文字」を含む行を消す（1行に決まるときだけ）
   /na-memo drop #15306           見出しごとまとまりを消す（消した中身は画面に出すので、戻すときはそれを使う）
+  /na-memo ai #15306 本文        AI の処理の記録。そのチケットの「🤖 」で始まる1行を置き換える（無ければ状態・ブランチ・URL の行の後ろに作る。追記しない）
 
 単体でも動く: python3 hub_memo.py [引数…]
 """
@@ -26,8 +27,9 @@ DASH_BASE = "http://127.0.0.1:8765"
 HEAD = re.compile(r"^(.*?)\s*-{3,}\s*$")       # 見出しの行（後ろに - を3つ以上）
 TICKET = re.compile(r"^[#＃](\d{4,6})$")        # 引数の「#番号」
 HEAD_TICKET = re.compile(r"[#＃](\d{4,6})(?!\d)")
+AI_MARK = "🤖 "                                  # AI の処理の記録の行（チケットごとに1行・/na-memo ai で置き換える）
 USAGE = ("書き方: /na-memo（一覧）・/na-memo #番号 [本文]・/na-memo 見出し: [本文]・/na-memo 本文（先頭の見出しに足す）"
-         "・/na-memo del #番号|見出し: 文字・/na-memo drop #番号|見出し:")
+         "・/na-memo del #番号|見出し: 文字・/na-memo drop #番号|見出し:・/na-memo ai #番号 本文（AI の記録の1行を置き換え）")
 
 
 class Refuse(Exception):
@@ -137,6 +139,44 @@ def run(args):
         lines = text.split("\n")
         return f"メモの見出し {len(secs)} 個\n" + "\n".join(
             f"- {name}（{sum(1 for l in lines[a + 1:b] if l.strip())} 行）" for name, a, b in secs)
+
+    if args[0] == "ai":
+        # AI（hub・枠の Claude）が処理の記録を残す行。チケットごとに「🤖 」で始まる1行だけを持ち、毎回置き換える（追記しない）。
+        # 人が書いた行には触らない。2026-12-09 ユーザー「更新じゃなくて追記されてる。毎回更新するようにして」
+        key, rest = parse_target(args[1:])
+        if not key or key[0] != "ticket" or not rest:
+            raise Refuse("書き方: /na-memo ai #番号 本文（そのチケットの 🤖 の行を置き換える）")
+        import datetime
+        line = f"{AI_MARK}{datetime.datetime.now():%m/%d %H:%M} {rest}"
+        subject = subject_of(key[1])
+        out = {}
+
+        def change(text):
+            lines = text.split("\n") if text else []
+            sec = find(lines, key)
+            if not sec:
+                secs = sections(lines)
+                head = f"#{key[1]}: {subject} -----" if subject else f"#{key[1]} -----"
+                first_ticket = next((s for s in secs if HEAD_TICKET.match(s[0])), None)
+                at = first_ticket[1] if first_ticket else len(lines)
+                out["msg"] = f"見出し「{head}」を作って 🤖 の行を書きました"
+                return "\n".join(lines[:at] + [head, line] + lines[at:])
+            mine = [i for i in range(sec[1] + 1, sec[2]) if lines[i].startswith(AI_MARK)]
+            if mine:
+                new = list(lines)
+                new[mine[0]] = line
+                for i in reversed(mine[1:]):  # 2行以上あれば1行にまとめる
+                    del new[i]
+                out["msg"] = f"「{sec[0]}」の 🤖 の行を置き換えました"
+                return "\n".join(new)
+            # 無ければ、見出しの直後の「状態・ブランチ・URL」の並びの後ろに入れる
+            at = sec[1] + 1
+            while at < sec[2] and re.match(r"^(環境|ブランチ|https?://|本番|env)", lines[at].strip()):
+                at += 1
+            out["msg"] = f"「{sec[0]}」に 🤖 の行を書きました"
+            return "\n".join(lines[:at] + [line] + lines[at:])
+        save(change)
+        return out["msg"] + f": {line}"
 
     if args[0] in ("del", "drop"):
         op = args[0]

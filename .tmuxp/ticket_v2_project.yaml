@@ -23,9 +23,9 @@ windows:
   start_directory: ~/www/ticket_v2_hub
   window_name: monitor
 - panes:
-  # 6枠 = 環境1〜6のワークスペース。★ MAIN は hub のまま（--main-first）
+  # 6枠 = 環境1〜6のワークスペース。★ MAIN は ~/www/ticket_v2_docs（issue docs・スキルをコミットする共有用の clone。2026-12-12〜）
   - ~/bin/claude-monitor --no-window --main-first --name envs -f ~/.tmuxp/ticket_v2_project/envs.txt -l left -w 49% -g 3x2
-  start_directory: ~/www/ticket_v2_hub
+  start_directory: ~/www/ticket_v2_docs
   window_name: envs
 - panes:
   # 18枠 = 環境1〜6 × api server・app server・sqs（~/bin/local-server と開発ダッシュボードがこのタブの枠を使う）
