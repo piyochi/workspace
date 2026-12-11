@@ -18,6 +18,8 @@
   POST /api/redmine/key/age … 登録からの日数（cache/redmine_key.json。30 日で交換を 1 日 1 回 Slack DM と tmux で知らせる）
   POST /api/redmine/key/check … 今のキーの接続確認（/users/current.json・ほかの zsh の起動ファイル・tmux の全体の環境変数）
   GET  /api/tickets  … 「チケット」欄: 担当＋レビューで相手に渡した・返した PR＋/na-order の固定。誰の番か（turn）・理由・固定の順位・隠したか
+  POST /api/docs/push {ticket}・/api/docs/pull … docs のチケットごとの push（cherry-pick）・pull --rebase（環境1〜6も）
+  GET  /api/docs … 下のメニューの「docs」: ~/www/ticket_v2_docs のチケットごとの編集中（未コミット）・コミット済み（未 push）
   GET  /api/releases … 下のメニューの「リリース」: staging（release − master）と testing（develop − release・直近30日）の refs #番号
   POST /api/tickets/hide … 「チケット」欄の ×（{"ticket", "sig", "on"}。自分の番に変わったら自動で戻る）
   POST /api/tickets/seen … 下のメニューの「チケット」の新着を見たことにする（{"ids": [...]}。記録は cache/tickets_new.json で全ブラウザ共通）
@@ -2603,6 +2605,174 @@ def release_issue(n):
     return v
 
 
+docs_cache = {"at": 0, "fetch_at": 0, "data": None}
+docs_pr_cache = {"at": 0, "prs": {}}  # 番号 -> [{repo, number, state, wip, url}]（自分の PR・5 分覚える）
+DOCS_EARLY_STATUS = {"", "新規登録", "新規", "進行中", "ﾌｨｰﾄﾞﾊﾞｯｸ", "フィードバック"}
+
+
+def docs_prs():
+    """docs の「レビュー依頼済み」の判定に使う自分の PR（件名の [WIP] を見るので pr_cache とは別に取る）。"""
+    if time.time() - docs_pr_cache["at"] < 300 and docs_pr_cache["prs"]:
+        return docs_pr_cache["prs"]
+    gh = shutil.which("gh") or "/opt/homebrew/bin/gh"
+    prs = {}
+    for repo in REPO_NAMES:
+        try:
+            out = subprocess.run([gh, "pr", "list", "--repo", f"{GH_OWNER}/{repo}", "--author", "@me", "--state", "all",
+                                  "--limit", "300", "--json", "number,headRefName,title,state,isDraft,url"],
+                                 capture_output=True, text=True, timeout=30)
+            rows = json.loads(out.stdout) if out.returncode == 0 else []
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            rows = []
+        for r in rows:
+            m = re.fullmatch(r"feature/(\d{4,6})", r.get("headRefName") or "")
+            if m:
+                prs.setdefault(m.group(1), []).append({"repo": repo, "number": r["number"], "state": r["state"].lower(),
+                    "wip": bool(r.get("isDraft")) or bool(re.match(r"\s*\[WIP\]", r.get("title") or "", re.I)), "url": r["url"]})
+    docs_pr_cache.update(at=time.time(), prs=prs)
+    return prs
+
+
+def docs_review_state(n, status):
+    """レビュー依頼済み（以降）か: [WIP] でない開いた PR か、マージ済みの PR があるか、Redmine のステータスがレビュー以降。
+    戻り値は (bool, 理由)。"""
+    for pr in docs_prs().get(n, []):
+        if pr["state"] == "merged":
+            return True, f"PR #{pr['number']} マージ済み"
+        if pr["state"] == "open" and not pr["wip"]:
+            return True, f"PR #{pr['number']} レビュー依頼中"
+    if status not in DOCS_EARLY_STATUS:
+        return True, f"Redmine: {status}"
+    return False, ""
+
+
+def docs_view(force=False):
+    """下のメニューの「docs」: 共有用の clone ~/www/ticket_v2_docs（issue docs・スキルをコミットする場所。2026-12-12〜）の
+    チケットごとの状態。未コミット（編集中）と未 push のコミット（コミット済み）を hub_ws.status_env で数える。20 秒覚える・fetch は 5 分ごと。"""
+    now = time.time()
+    if not force and docs_cache["data"] and now - docs_cache["at"] < 20:
+        return docs_cache["data"]
+    path = os.path.join(HOME, "www", "ticket_v2_docs")
+    try:
+        hub_bin = os.path.expanduser("~/.local/share/ticket-v2/hub/bin")
+        if hub_bin not in sys.path:
+            sys.path.insert(0, hub_bin)
+        import hub_ws
+        fetch = force or now - docs_cache["fetch_at"] > 300
+        if fetch:
+            docs_cache["fetch_at"] = now
+        st = hub_ws.status_env("docs", path, fetch=fetch)
+    except Exception as e:
+        return {"error": f"ticket_v2_docs を読めません: {e}"}
+    if not st.get("ok"):
+        return {"error": st.get("error", "ticket_v2_docs を読めません")}
+    per, other = {}, []
+    for c in st["commits"]:
+        try:
+            at = int(subprocess.run(["git", "-C", path, "log", "-1", "--format=%ct", c["sha"]],
+                                    capture_output=True, text=True, timeout=10).stdout.strip() or 0)
+        except Exception:
+            at = 0
+        for n in c["tickets"] or ["-"]:
+            e = per.setdefault(n, {"id": n, "commits": [], "dirty": [], "at": 0})
+            names = []
+            try:  # 更新日時はコミットの日時ではなく、そのコミットで変えたファイルの変更日時（無ければコミットの日時）
+                names = subprocess.run(["git", "-C", path, "show", "--name-only", "--format=", c["sha"]],
+                                       capture_output=True, text=True, timeout=10).stdout.split()
+                mts = [int(os.path.getmtime(os.path.join(path, f))) for f in names if os.path.exists(os.path.join(path, f))]
+            except Exception:
+                mts = []
+            fat = max(mts) if mts else at
+            e["commits"].append({"sha": c["sha"][:8], "subject": c["subject"], "at": fat, "mixed": len(c["tickets"]) > 1,
+                                 "files": len(names) if mts else 0})
+            e["at"] = max(e["at"], fat)
+    for d in st["dirty"]:
+        try:
+            mt = int(os.path.getmtime(os.path.join(path, d["path"])))
+        except OSError:
+            mt = 0
+        row = {"path": d["path"], "code": d["code"], "at": mt}
+        if d["ticket"]:
+            e = per.setdefault(d["ticket"], {"id": d["ticket"], "commits": [], "dirty": [], "at": 0})
+            e["dirty"].append(row)
+            e["at"] = max(e["at"], mt)
+        else:
+            other.append(row)
+    tickets = []
+    for n, e in per.items():
+        if n == "-":
+            other += [{"path": f"コミット {c['sha']}（チケットなし）", "code": "↑", "at": c["at"]} for c in e["commits"]]
+            continue
+        e["state"] = "edit" if e["dirty"] else "commit"
+        e.update(release_issue(n))
+        e["review"], e["review_why"] = docs_review_state(n, e.get("status") or "")
+        ov = docs_band_override().get(n)  # 手で帯を移したもの（2026-12-12 ユーザー「14341 は未 push 枠に戻して」）
+        if ov in ("work", "push"):
+            e["review"], e["review_why"], e["override"] = ov == "push", "手で移した", ov
+        tickets.append(e)
+    tickets.sort(key=lambda e: (e["state"] != "edit", not e["review"], -e["at"]))  # 編集中 → レビュー依頼済みで未 push → ほか
+    data = {"at": int(now), "tickets": tickets, "other": other, "ahead": st["ahead"], "behind": st["behind"],
+            "branch": st["branch"], "rebasing": st["rebasing"]}
+    docs_cache.update(at=now, data=data)
+    return data
+
+
+docs_lock = threading.Lock()
+DOCS_BAND_FILE = os.path.join(CACHE, "docs_band.json")  # 番号 -> "work"（作業中の帯へ）/ "push"（要push の帯へ）
+
+
+def docs_band_override():
+    return _json_load(DOCS_BAND_FILE, {}) or {}
+
+
+def docs_band_set(n, band):
+    if not re.fullmatch(r"\d{4,6}", n) or band not in ("work", "push", ""):
+        return {"error": "番号か帯が不正です"}
+    d = docs_band_override()
+    if band:
+        d[n] = band
+    else:
+        d.pop(n, None)
+    _json_save(DOCS_BAND_FILE, d)
+    docs_cache["at"] = 0
+    return {"ok": True}
+
+
+def docs_action(kind, n):
+    """docs の push（/na-ws push 番号 docs と同じ: fetch → origin/release の上にそのチケットのコミットだけ cherry-pick して push
+    → ticket_v2_docs を pull --rebase → 環境1〜6も pull）と pull（ticket_v2_docs と環境1〜6を pull --rebase）。"""
+    if kind == "push" and not re.fullmatch(r"\d{4,6}", n):
+        return {"error": "チケット番号が不正です"}
+    if not docs_lock.acquire(blocking=False):
+        return {"error": "ほかの push・pull を実行中です"}
+    try:
+        hub_bin = os.path.expanduser("~/.local/share/ticket-v2/hub/bin")
+        if hub_bin not in sys.path:
+            sys.path.insert(0, hub_bin)
+        import hub_ws
+        out = hub_ws.do_push(n, "docs", False) if kind == "push" else hub_ws.do_pull("all", False)
+        return {"ok": "⛔" not in out, "message": out}
+    except Exception as e:
+        return {"error": f"{kind} に失敗しました: {e}"}
+    finally:
+        docs_cache["at"] = 0
+        docs_lock.release()
+
+
+def docs_push_many(ns):
+    """複数のチケットを1件ずつ順に push する（どれかが止まってもほかは続ける）。2026-12-12 ユーザー「複数同時に push したくなる」"""
+    ns = [n for n in dict.fromkeys(ns) if re.fullmatch(r"\d{4,6}", n)][:30]
+    if not ns:
+        return {"error": "チケットが選ばれていません"}
+    out, ok = [], True
+    for n in ns:
+        r = docs_action("push", n)
+        msg = r.get("message") or r.get("error") or ""
+        ok = ok and bool(r.get("ok"))
+        out.append(f"■ #{n}\n{msg}")
+    return {"ok": ok, "message": "\n\n".join(out)}
+
+
 def releases_view(force=False):
     """下のメニューの「リリース」: staging（release にあって master に無い）と testing（develop にあって release に無い・直近 30 日）のチケット。
     両リポジトリのマージ以外のコミットの件名から refs #番号 を拾う（ct-release-tickets と同じ数え方）。5 分覚える。"""
@@ -2667,7 +2837,8 @@ def tickets_view(force=False):
     ws = ws_by_ticket()
     for n, lst in ws.items():
         parts = [f"{v['env']} " + "・".join(x for x in (f"未push {v['unpushed']}" if v["unpushed"] else "", f"未コミット {v['dirty']}" if v["dirty"] else "") if x) for v in lst]
-        reasons.setdefault(n, []).append({"kind": "ws", "turn": "me", "text": "ticket_v2_project: " + "／".join(parts), "url": ""})
+        # 未 push・未コミットは「自分の番」にしない（docs 欄で見る。2026-12-12 #15118 が docs の未 push だけで自分の番・戻りになった）
+        reasons.setdefault(n, []).append({"kind": "ws", "turn": "", "text": "ticket_v2_project: " + "／".join(parts), "url": ""})
     rv = redmine_view_shared(force)
     if "error" in rv:
         return rv
@@ -2738,8 +2909,15 @@ TKNEW_FILE = os.path.join(CACHE, "tickets_new.json")
 tknew_lock = threading.Lock()
 
 
+def _tknew_ws_only(i):
+    """自分の番の理由が workspace（ticket_v2_project・ticket_v2_docs の未 push・未コミット）だけか。
+    これは相手から戻ってきたのではないので新着（戻り）にしない（2026-12-12 #15118 が docs の未 push だけで「戻り」になった）"""
+    me = [r for r in i.get("reasons") or [] if r.get("turn") == "me"]
+    return bool(me) and all(r["kind"] == "ws" for r in me)
+
+
 def _tknew_kind(i, s):
-    if i.get("hidden") or i.get("turn") != "me":
+    if i.get("hidden") or i.get("turn") != "me" or _tknew_ws_only(i):
         return ""
     if not s:
         return "新規"
@@ -2768,7 +2946,7 @@ def tknew_update(items):
         for n, i in by_id.items():
             k = "" if first else (st.get("new", {}).get(n) or _tknew_kind(i, seen.get(n)))
             # 新着のまま残っていても、自分の番でなくなった・隠したものは新着から外す
-            if k and (i.get("hidden") or i.get("turn") != "me"):
+            if k and (i.get("hidden") or i.get("turn") != "me" or _tknew_ws_only(i)):
                 k = ""
             if k:
                 new[n] = k
@@ -5957,6 +6135,8 @@ class Handler(BaseHTTPRequestHandler):
                 redmine_cache["at"] = 0
                 refresh_prs()
             self.send_json(redmine_view_shared(force))
+        elif self.path == "/api/docs":
+            self.send_json(docs_view(self.query.get("refresh", [""])[0] == "1"))
         elif self.path == "/api/releases":
             self.send_json(releases_view(self.query.get("refresh", [""])[0] == "1"))
         elif self.path == "/api/tickets":
@@ -6050,6 +6230,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "base が不正です"}, 400)
             body, code = memo_write(text, base)
             return self.send_json(body, code)
+        if self.path == "/api/docs/band":  # docs の帯を手で移す（{ticket, band: "work"|"push"|""}。"" は自動の判定に戻す）
+            return self.send_json(docs_band_set(str(req.get("ticket") or ""), str(req.get("band") or "")))
+        if self.path in ("/api/docs/push", "/api/docs/pull"):  # 下のメニューの「docs」の push（チケットごと。tickets で複数）・pull
+            kind = self.path.rsplit("/", 1)[1]
+            if kind == "push" and isinstance(req.get("tickets"), list):
+                return self.send_json(docs_push_many([str(x) for x in req["tickets"]]))
+            return self.send_json(docs_action(kind, str(req.get("ticket") or "")))
         if self.path == "/api/pane-label":
             try:
                 slot = int(req.get("slot"))
