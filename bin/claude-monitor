@@ -465,6 +465,16 @@ for swap_script in /tmp/claude-monitor-swap-*.sh; do
   # スクリプトから WIN_ID を抽出
   win=$(grep "^WIN_ID=" "$swap_script" 2>/dev/null | cut -d'"' -f2)
   if [ "$win" = "$CURRENT_WIN" ]; then
+    # monitor（環境1〜6の Claude・Codex を対で並べる12枠）は環境番号で引く（2026-12-13）:
+    #   Alt+N → 環境N の Claude（枠 2N-1）・Alt+Shift+N（引数「N s」）→ 環境N の Codex（枠 2N）
+    # ほかの窓（vim・envs・servers）は今までどおり Alt+N = 枠N。Alt+Shift+N は何もしない
+    name=$(grep "^NAME=" "$swap_script" 2>/dev/null | cut -d'"' -f2)
+    if [ "$name" = "monitor" ]; then
+      [ "$TARGET" -ge 1 ] 2>/dev/null && [ "$TARGET" -le 6 ] || exit 0
+      if [ "$2" = "s" ]; then TARGET=$((2 * TARGET)); else TARGET=$((2 * TARGET - 1)); fi
+    elif [ "$2" = "s" ]; then
+      exit 0
+    fi
     exec "$swap_script" "$TARGET"
   fi
 done
@@ -743,6 +753,19 @@ tmux set-option -w -t "$WIN_ID" pane-border-status top
 # 印の無いペインは Codex の処理中表示を画面から見る（~/bin/tmux-codex-busy、10 秒ごと）
 tmux set-option -w -t "$WIN_ID" pane-border-format ' #{?#{==:#{@ai_state},wait},#[bg=colour196#,fg=white],#{?#{||:#{==:#{@ai_state},busy},#{@ai_sub}},#[bg=colour208#,fg=black],#{?#{@ai_state},#(~/bin/tmux-claude-bg #{pane_id}),#(~/bin/tmux-codex-busy #{pane_id})}}}#[bold] #{?#{@ai_label},#{s/ [a-z]+\([a-z]+\)$//:@cm_title} #{=/36/…:@ai_label},#{@cm_title}} #[default]'
 
+# monitor（環境1〜6の対の12枠）は、枠の上の表示だけを環境番号に変える（[11] → [6]・[12] → [6-sub]。2026-12-13）。
+# @cm_title は「[n] …」のまま残す（hub・ct-link・ct-pr-turn が \[(\d+)\] で枠を引くため）
+if [[ "$MONITOR_NAME" == "monitor" && $NUM -eq 12 ]]; then
+  # 「[n] → …」は MAIN（元の枠）が n の場所に移ったもの。表示は ★ MAIN にする
+  LABEL_EXPR='#{s/>/]/:#{s/</[/:#{s/\[1\]/<1>/:#{s/\[2\]/<1-sub>/:#{s/\[3\]/<2>/:#{s/\[4\]/<2-sub>/:#{s/\[5\]/<3>/:#{s/\[6\]/<3-sub>/:#{s/\[7\]/<4>/:#{s/\[8\]/<4-sub>/:#{s/\[9\]/<5>/:#{s/\[10\]/<5-sub>/:#{s/\[11\]/<6>/:#{s/\[12\]/<6-sub>/:#{s/^\[[0-9]+\] → .*$/★ MAIN/:@cm_title}}}}}}}}}}}}}}}'
+  fmt=$(tmux show-options -w -v -t "$WIN_ID" pane-border-format)
+  # 置き換えは目印を経由する（LABEL_EXPR の中にも「:@cm_title}」があり、直接だと二重にかかる。12/13 に [11] が [3-sub] になった）
+  fmt=${fmt//'#{@cm_title}'/__LE__}
+  fmt=${fmt//':@cm_title}'/':__LE__}'}
+  fmt=${fmt//__LE__/$LABEL_EXPR}
+  tmux set-option -w -t "$WIN_ID" pane-border-format "$fmt"
+fi
+
 # =============================================
 #  レイアウト構築
 # =============================================
@@ -903,6 +926,15 @@ for ((k = 0; k < ${#EXTRA_ALT_KEYS[@]}; k++)); do
   [[ $i -gt $NUM ]] && break
   tmux bind-key -T root "M-${EXTRA_ALT_KEYS[$k]}" run-shell "$DISPATCH_SCRIPT $i"
 done
+
+# Alt+Shift+1〜6（JIS 配列で ! " # $ % &）= monitor で環境N の Codex（ディスパッチャーが引数「N s」で引く。2026-12-13）
+PAIR_SHIFT_KEYS=('!' '"' '#' '$' '%' '&')
+for ((e = 1; e <= 6; e++)); do
+  tmux bind-key -T root "M-${PAIR_SHIFT_KEYS[$((e - 1))]}" run-shell "$DISPATCH_SCRIPT $e s"
+done
+# US 配列では Shift+2 = @・Shift+6 = ^（12/13 に Alt+Shift+2・6 が効かず判明）。両方の配列で動くように足す
+tmux bind-key -T root "M-@" run-shell "$DISPATCH_SCRIPT 2 s"
+tmux bind-key -T root "M-^" run-shell "$DISPATCH_SCRIPT 6 s"
 
 if [[ $NUM -gt 9 ]]; then
   MAX_FK=$((NUM > 21 ? 21 : NUM))

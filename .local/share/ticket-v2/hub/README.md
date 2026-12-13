@@ -23,6 +23,8 @@
 
 ## 管理する12枠（monitor タブ）
 
+**表示名（2026-12-13〜）**: 枠の上の表示は環境番号（[N]=環境N の Claude・[N-sub]=環境N の Codex）。中の番号 1〜12（@cm_title・slots.json・スクリプトの引数）はそのまま。ユーザーへの報告は表示名で書く（中の番号 n → 環境 (n+1)/2、偶数は -sub）。キーは monitor タブで Alt+N・Alt+Shift+N。詳細はメモリ feedback_slot_labels_env.md
+
 定義は `~/.tmuxp/ticket_v2_project/monitor.txt`。奇数枠が Claude、偶数枠がその相方の Codex（`CODEX_SLOT`）。
 
 | 枠 | 環境 | 中身 |
