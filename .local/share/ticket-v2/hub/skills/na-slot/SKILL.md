@@ -1,6 +1,6 @@
 ---
 name: na-slot
-description: 自動で割り当てる Claude の枠から外す・戻す（例 /na-slot off 11 12）。処理は hub の UserPromptSubmit hook が行う
+description: 自動で割り当てる Claude の枠から外す・戻す（例 /na-slot off 6 6-sub）。処理は hub の UserPromptSubmit hook が行う
 argument-hint: "[off|on 枠…]（引数なしで表示）"
 disable-model-invocation: true
 ---

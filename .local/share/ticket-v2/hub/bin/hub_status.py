@@ -17,6 +17,8 @@ import os
 import re
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slotname as sn  # noqa: E402  （枠の呼び名 [N]/[N-sub]。2026-12-13）
 
 # tmux_link を import しても git 管理下の scripts/ に __pycache__ を作らない
 sys.dont_write_bytecode = True
@@ -211,13 +213,13 @@ def compact_text(rows):
     idle = []
     for r in rows:
         if r["kind"] not in ("claude", "codex"):
-            idle.append(str(r["slot"]))
+            idle.append(sn.label(r["slot"]))
             continue
         lock = " 🔒本番" if r["prod"] else ""
         ticket = f' #{r["ticket"]}' if r["ticket"] else ""
         pending = f' 未送信「{clip_tail(r["pending"], 30)}」' if r["pending"] else ""
         meta = " ".join(x for x in (r["ctx"], f'完了 {r["done"]}' if r["done"] else "") if x)
-        out.append(f'[{r["slot"]:>2}] {r["state"]}{ticket} {r["env"]} {r["role"]}{lock} '
+        out.append(f'{sn.label(r["slot"]):<7} {r["state"]}{ticket} {r["env"]} {r["role"]}{lock} '
                    f'｜{short_branch(r["branch"])}｜{meta}{pending}')
         out.append(f'      └ {clip_tail(r["last"], 80)}')
     if idle:
@@ -269,12 +271,12 @@ def detail_text(slot, n=30, tab="monitor", color=False):
     """/na-list 枠 [行数]: その枠の要約（ラベル付きの縦の形）・監視の状態（固定したチケットなら）・画面の末尾 n 行"""
     rows = [r for r in collect(tab) if r["slot"] == slot]
     if not rows:
-        return f"⛔ {tab} タブに [{slot}] の枠がありません"
+        return f"⛔ {tab} タブに {sn.label(slot)} の枠がありません"
     r = rows[0]
     import hub_watch as hw
     row = lambda label, text: out.append(f"  {hw.pad(label, 10)}{text}") if text else None
     lock = " 🔒本番" if r["prod"] else ""
-    out = [f"[{r['slot']}] {r['state']}" + (f" #{r['ticket']}" if r.get("ticket") else "") + f" {r['env']} {r['role']}{lock}"]
+    out = [f"{sn.label(r['slot'])} {r['state']}" + (f" #{r['ticket']}" if r.get("ticket") else "") + f" {r['env']} {r['role']}{lock}"]
     if r["kind"] not in ("claude", "codex"):
         return "\n".join(out)
     row("ブランチ", short_branch(r["branch"]))

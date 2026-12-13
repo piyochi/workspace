@@ -24,6 +24,8 @@ import re
 import subprocess
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slotname as sn  # noqa: E402  （枠の呼び名 [N]/[N-sub]。2026-12-13）
 
 HUB = os.path.expanduser("~/.local/share/ticket-v2/hub")
 DIR = os.environ.get("HUB_PROGRESS_DIR") or os.path.join(HUB, "progress")  # 環境変数は試験用
@@ -175,7 +177,7 @@ def hook():
     if len(text) > MAX_BODY:
         text = text[:MAX_BODY] + "\n…（長いので切りました）"
     now = time.time()
-    head = f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(now))} {f'[{slot}] ' if slot else ''}{env} {kind}{('・' + skills[-1]) if skills else ''}"
+    head = f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(now))} {(sn.label(slot) + ' ') if slot else ''}{env} {kind}{('・' + skills[-1]) if skills else ''}"
     entry = {"ts": str(int(now)), "slot": slot or "-", "env": env, "session": (data.get("session_id") or "")[:8],
              "head": head, "body": text}
     for n in nums:

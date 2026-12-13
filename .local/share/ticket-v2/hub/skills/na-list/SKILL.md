@@ -1,7 +1,7 @@
 ---
 name: na-list
-description: hub の monitor タブの12枠（環境1〜4の Claude / Codex）の状態を1枠2行で画面に出す。表示は hub の UserPromptSubmit hook が行う
-argument-hint: "[枠 [行数]]（枠を指定するとその枠だけ詳しく。例: 7・7 60）"
+description: hub の monitor タブの12枠（環境1〜6の Claude [N] / Codex [N-sub]）の状態を1枠2行で画面に出す。表示は hub の UserPromptSubmit hook が行う
+argument-hint: "[枠 [行数]]（枠を指定するとその枠だけ詳しく。例: 4・4-sub 60）"
 disable-model-invocation: true
 ---
 

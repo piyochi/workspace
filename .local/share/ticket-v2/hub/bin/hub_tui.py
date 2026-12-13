@@ -21,6 +21,8 @@ import tty
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slotname as sn  # noqa: E402  （枠の呼び名 [N]/[N-sub]。2026-12-13）
 import hub_pager as pg  # noqa: E402  （キーの読み取り・色付きの文の切り出し）
 import hub_popup as hp  # noqa: E402  （色・幅・カードの部品）
 
@@ -183,7 +185,7 @@ def slot_view(slot, n=80):
     def load():
         text = hp.render_slot(slot, n)
         lines = text.split("\n")
-        return f"[{slot}] の詳細", lines[2:] if len(lines) > 2 else lines, ""
+        return f"{sn.label(slot)} の詳細", lines[2:] if len(lines) > 2 else lines, ""
     return TextView(load)
 
 
@@ -199,8 +201,8 @@ def list_view():
 
             def row(w, r=r, st=st, on=on):
                 if not on:
-                    return c("dark", f"[{r['slot']}]".ljust(5) + " 未起動")
-                head = BOLD(f"[{r['slot']}]".ljust(5)) + " " + pad(c(hp.state_color(st), st), 9) + " " \
+                    return c("dark", sn.label(r['slot']).ljust(7) + " 未起動")
+                head = BOLD(sn.label(r['slot']).ljust(7)) + " " + pad(c(hp.state_color(st), st), 9) + " " \
                     + pad(f"#{r['ticket']}" if r.get("ticket") else c("dark", "—"), 7) + " " + pad(r["env"], 5) + " " \
                     + pad(trim(hs.short_branch(r["branch"]), 18), 18) + " " + pad(r["ctx"], 11) + " " + pad(r["done"] or c("dark", "—"), 6) + " "
                 avail = max(w - dw(head), 10)
@@ -245,12 +247,12 @@ def ticket_detail(i_fn, slot):
             lines += hp.ticket_card(i, d, cols)
             a = (d.get("auto") or {}).get(i["id"]) or {}
             if (a.get("last") or {}).get("msg"):
-                lines += ["", c("gray", "  自動の依頼の最後の結果 ") + a["last"]["msg"]]
+                lines += ["", c("gray", "  自動の依頼の最後の結果 ") + sn.relabel_text(a["last"]["msg"])]
             for lg in (a.get("log") or [])[-5:]:
-                lines.append(c("dark", "  " + time.strftime("%m-%d %H:%M ", time.localtime(lg.get("at") or 0))) + lg.get("msg", ""))
+                lines.append(c("dark", "  " + time.strftime("%m-%d %H:%M ", time.localtime(lg.get("at") or 0))) + sn.relabel_text(lg.get("msg", "")))
         if slot is not None:
             t = hp.render_slot(slot, 60).split("\n")
-            lines += ["", "  " + hp.rule(cols - 2, f"[{slot}] の枠")] + t[2:]
+            lines += ["", "  " + hp.rule(cols - 2, f"{sn.label(slot)} の枠")] + t[2:]
         return f"#{i_fn}", lines, (i or {}).get("url", "")
     return TextView(load)
 
@@ -266,7 +268,7 @@ def watch_view():
                 st = i.get("state_label", "")
                 head = (c("red", "● ") if i.get("attention") else "  ") + BOLD(f"#{i['id']}") + " " \
                     + c(hp.PRIO_COLOR.get(i.get("priority"), "gray"), pad(i.get("priority") or "?", 6)) + " " \
-                    + pad(f"[{i['slot']}]" if i.get("slot") is not None else "—", 4) + " " + pad(c(hp.state_color(st), trim(st, 14)), 14) + " " \
+                    + pad(sn.label(i['slot']) if i.get("slot") is not None else "—", 7) + " " + pad(c(hp.state_color(st), trim(st, 14)), 14) + " " \
                     + pad(c("blue", (i.get("skill") or "").removeprefix("ct-")), 11) + " "
                 return head + trim(i.get("subject", ""), max(w - dw(head), 10))
 
@@ -359,7 +361,7 @@ def order_view():
 
 
 def sessions_text(i):
-    return " ".join(f"[{s['slot']}]{hp.short_state(hp_state(s.get('state')))}" + (f" {s['skill']}" if s.get("skill") else "")
+    return " ".join(f"{sn.label(s['slot'])}{hp.short_state(hp_state(s.get('state')))}" + (f" {s['skill']}" if s.get("skill") else "")
                     for s in i.get("sessions") or [])
 
 
@@ -381,7 +383,7 @@ def redmine_item(i, group):
     claude = next((s["slot"] for s in i.get("sessions") or [] if s.get("kind") == "claude"), None)
     return {"key": str(i["id"]), "group": group, "row": row, "full": full, "url": i.get("url", ""),
             "enter": lambda: TextView(lambda: (f"#{i['id']}", ["  " + ln for ln in redmine_lines(i, detail=True)]
-                                               + ((["", "  " + hp.rule(cols_rows()[0] - 4, f"[{claude}] の枠")] + hp.render_slot(claude, 60).split("\n")[2:])
+                                               + ((["", "  " + hp.rule(cols_rows()[0] - 4, f"{sn.label(claude)} の枠")] + hp.render_slot(claude, 60).split("\n")[2:])
                                                   if claude else []), i.get("url", "")))}
 
 

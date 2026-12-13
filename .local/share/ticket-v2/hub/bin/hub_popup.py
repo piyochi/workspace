@@ -19,6 +19,8 @@ import unicodedata
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slotname as sn  # noqa: E402  （枠の呼び名 [N]/[N-sub]。2026-12-13）
 
 E = "\x1b["
 RST, BOLD, DIM = E + "0m", E + "1m", E + "2m"
@@ -109,7 +111,7 @@ def flow_line(flow):
 def ticket_card(i, d, w, num=None):
     pri = i.get("priority") or "?"
     st = i.get("state_label", "")
-    slot = f"[{i['slot']}]" if i.get("slot") is not None else "枠なし"
+    slot = sn.label(i['slot']) if i.get("slot") is not None else "枠なし"
     left = (c("red", "● ") if i.get("attention") else "  ") + (c("gray", f"{num}. ") if num else "") \
         + BOLD + c("white", f"#{i['id']}") + "  " + c(PRIO_COLOR.get(pri, "gray"), pri) + c("dark", " · ") + c("gray", i.get("status", ""))
     right = BOLD + slot + RST + " " + c(state_color(st), st) + (c("dark", " · ") + c("blue", i["skill"].removeprefix("ct-")) if i.get("skill") else "")
@@ -135,7 +137,7 @@ def ticket_card(i, d, w, num=None):
             # 今日より前の依頼は日付も出す（「18:55」だけだと今日のことに見えた。2026-11-26）
             when = time.strftime("%H:%M" if time.strftime("%Y%m%d", time.localtime(last.get("at") or 0)) == time.strftime("%Y%m%d") else "%m/%d %H:%M", time.localtime(last.get("at") or 0))
             ok = c("green", "送信") if last.get("ok") else c("red", "失敗")
-            info.append(c("gray", "自動 ") + f"[{a.get('slot')}] {last.get('skill', '').removeprefix('ct-')} {ok} {c('gray', when)}")
+            info.append(c("gray", "自動 ") + (sn.label(a['slot']) if a.get('slot') else '[?]') + f" {last.get('skill', '').removeprefix('ct-')} {ok} {c('gray', when)}")
         else:
             info.append(c("gray", "自動 ") + "開始")
         if a.get("go"):
@@ -187,7 +189,7 @@ def render_slots(rows):
     out.append("  " + rule(w - 2))
     for r in on:
         st = short_state(r["state"])
-        vals = [BOLD + f"[{r['slot']}]" + RST, c(state_color(st), st), f"#{r['ticket']}" if r.get("ticket") else c("dark", "—"),
+        vals = [BOLD + sn.label(r['slot']) + RST, c(state_color(st), st), f"#{r['ticket']}" if r.get("ticket") else c("dark", "—"),
                 r["env"], trim(hs.short_branch(r["branch"]), 22), r["ctx"], r["done"] or c("dark", "—")]
         last = trim(re.sub(r"\s+", " ", r["last"] or "").strip(), rest)
         line = "  " + "  ".join(pad(v, x) for v, (_, x) in zip(vals, cols)) + "  " + c("gray", last)
@@ -195,7 +197,7 @@ def render_slots(rows):
         if r.get("pending"):
             out.append("  " + " " * (sum(x for _, x in cols) + len(cols) * 2) + c("yellow", "未送信 ") + trim(r["pending"], rest - 7))
     if off:
-        out += ["", c("dark", "  未起動: " + " ".join(f"[{n}]" for n in off))]
+        out += ["", c("dark", "  未起動: " + " ".join(sn.label(n) for n in off))]
     return "\n".join(out)
 
 
@@ -205,10 +207,10 @@ def render_slot(slot, n=30):
     w = width()
     rows = [r for r in hs.collect("monitor") if r["slot"] == slot]
     if not rows:
-        return f"⛔ monitor タブに [{slot}] の枠がありません"
+        return f"⛔ monitor タブに {sn.label(slot)} の枠がありません"
     r = rows[0]
     st = short_state(r["state"])
-    out = [header(f"[{slot}]  {r['env']} {r['role']}", time.strftime("%H:%M 時点"), w), ""]
+    out = [header(f"{sn.label(slot)}  {r['env']} {r['role']}", time.strftime("%H:%M 時点"), w), ""]
     kv = [("状態", c(state_color(st), st) + ((" " + c("red", "🔒本番")) if r["prod"] else "")),
           ("チケット", f"#{r['ticket']}" if r.get("ticket") else c("dark", "—"))]
     if r["kind"] in ("claude", "codex"):

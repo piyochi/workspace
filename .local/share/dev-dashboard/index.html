@@ -1089,7 +1089,7 @@ function hsrvWorkHtml(env) {
   const slots = Object.values(window.__slots || {}).filter((s) => s.slot && s.env === env).sort((a, b) => a.slot - b.slot);
   if (!slots.length) return `<div class="hsrv-pop-sec"><div class="hsrv-pop-sec-h">いまの作業</div><div class="hsrv-pop-state">tmux の枠がありません</div></div>`;
   return `<div class="hsrv-pop-sec"><div class="hsrv-pop-sec-h">いまの作業</div>${slots.map((s) =>
-    `<div class="hsrv-pop-slot" data-slot="${s.slot}" title="${esc(cellTip(s))}"><span class="nm">[${s.slot}] ${esc(s.kind)}</span>`
+    `<div class="hsrv-pop-slot" data-slot="${s.slot}" title="${esc(cellTip(s))}"><span class="nm">${slotName(s.slot)} ${esc(s.kind)}</span>`
     + `<span class="st ${esc(s.state)}">${PANE_STATES[s.state] || esc(s.state)}${s.subagents ? `（サブ${s.subagents}）` : ""}</span>`
     + `<span class="ttl">${s.label ? paneTicketLink(esc(s.label)) : `<span class="sk">タイトルなし</span>`}${s.skill ? `<span class="sk">${skillText(s)}</span>` : ""}</span></div>`).join("")}</div>`;
 }
@@ -1297,7 +1297,12 @@ const ctxHtml = (s) => {
   return `<span class="cell-ctx${lv}" title="${esc(tip)}"><span class="ctx-bar"><span style="width:${w}%"></span></span><span class="ctx-num">${c.pct}%</span></span>`;
 };
 const PANE_STATES = { busy: "処理中", wait: "確認待ち", idle: "入力待ち", stopped: "停止" };
-const slotName = (n) => n === 0 ? "★ MAIN" : `[${n}]`;  // 0 は MAIN（hub）
+// 枠の呼び名（2026-12-13〜）: 中の番号 1〜12 → 環境N の Claude は [N]・Codex は [N-sub]。0 は MAIN（hub）
+const slotName = (n) => { n = Number(n); return n === 0 ? "★ MAIN" : (n >= 1 && n <= 12 ? `[${Math.ceil(n / 2)}${n % 2 ? "" : "-sub"}]` : `[${n}]`); };
+// サーバーの文（中の番号の [n] を含む）を新しい呼び名にする
+// チケットに出す作業中の枠は Claude の枠だけ（Codex [N-sub] は相方なので出さない。2026-12-13）
+const claudeSess = (a) => (a || []).filter((x) => Number(x.slot) % 2 === 1);
+const relabel = (t) => String(t ?? "").replace(/\[(\d{1,2})\]/g, (m, d) => (+d >= 1 && +d <= 12 ? slotName(+d) : m));
 async function refreshPanes() {
   try {
     const d = await (await fetch("/api/panes")).json();
@@ -1324,9 +1329,9 @@ async function refreshPanes() {
         <span class="cell-task">${esc(m.label || "")}</span></div>` : "";
     $("panes").innerHTML = `<div class="grid">${mainHtml}${Array.from({ length: 12 }, (_, i) => {
       const s = bySlot[i + 1];
-      if (!s) return `<div class="cell stopped"><div class="cell-head">[${i + 1}]</div><div class="cell-state">なし</div></div>`;
+      if (!s) return `<div class="cell stopped"><div class="cell-head">${slotName(i + 1)}</div><div class="cell-state">なし</div></div>`;
       return `<div class="cell ${s.state}" data-slot="${s.slot}" title="${esc(cellTip(s))}">
-        <div class="cell-head"><span class="cell-name">[${s.slot}] ${esc(s.env)} ${esc(s.kind)}</span>${linkHtml(s)}</div>
+        <div class="cell-head"><span class="cell-name">${slotName(s.slot)} ${esc(s.env)} ${esc(s.kind)}</span>${linkHtml(s)}</div>
         <div class="cell-ctx-row">${ctxHtml(s) || "&nbsp;"}</div>
         <div class="cell-state">${PANE_STATES[s.state] || esc(s.state)}${s.subagents ? `（サブ${s.subagents}）` : ""}</div>
         <div class="cell-task${labelNums(s.label).length > 1 ? " multi" : ""}">${taskHtml(s)}</div>
@@ -1351,7 +1356,7 @@ function focusPopHtml(i, here) {
   const ball = `${esc(i.ball.label)}<span class="why">${esc(i.ball.why)}</span>`;
   const note = i.last_note ? `${esc(i.last_note.who)}・${fcDate(i.last_note.at)}<span class="note">${esc(i.last_note.text)}</span>` : "";
   const work = [i.env ? `env${esc(i.env)}` : "", i.last ? `最後の作業 ${hm(i.last)}` : "", !i.sessions.length && i.today ? "tmux の枠は閉じています" : ""].filter(Boolean).join("・");
-  const slots = i.sessions.map((x) => `[${x.slot}] ${esc(x.env)} ${esc(x.kind)} <span class="st-${x.state}">${PANE_STATES[x.state] || esc(x.state)}</span>${x.skill ? ` ${x.skill_done ? "✓" : "⚙"} ${esc(x.skill)}` : ""}`).join("<br>");
+  const slots = claudeSess(i.sessions).map((x) => `${slotName(x.slot)} ${esc(x.env)} ${esc(x.kind)} <span class="st-${x.state}">${PANE_STATES[x.state] || esc(x.state)}</span>${x.skill ? ` ${x.skill_done ? "✓" : "⚙"} ${esc(x.skill)}` : ""}`).join("<br>");
   const brs = i.branches.map((b) => `env${esc(b.env.replace("env", ""))} ${esc(b.branch)}${b.repo === "ticket_v2" ? "(front)" : "(api)"}`).join("<br>");
   const prs = i.prs.map((p) => {
     const d = FC_DECISION[p.decision];
@@ -1838,10 +1843,10 @@ function renderWatch() {
       const a = (d.auto || {})[i.id];  // /na-next で開始したチケット（自動で次のスキルを頼む）
       if (a) {
         const l = a.last, hm = l ? new Date(l.at * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : "";
-        extra.push(`<span class="wt-extra${l && !l.ok ? " rv" : ""}" title="${esc(l ? l.msg : "")}">自動 [${a.slot ?? "-"}]${l ? ` ${esc(String(l.skill).replace(/^ct-/, ""))} ${l.ok ? "送信" : "失敗"} ${hm}` : ""}</span>`);
+        extra.push(`<span class="wt-extra${l && !l.ok ? " rv" : ""}" title="${esc(l ? relabel(l.msg) : "")}">自動 ${a.slot != null ? slotName(a.slot) : "[-]"}${l ? ` ${esc(String(l.skill).replace(/^ct-/, ""))} ${l.ok ? "送信" : "失敗"} ${hm}` : ""}</span>`);
         if (a.go) extra.push(`<span class="wt-extra" title="/na-go（${esc(a.go.branch || "")}）">実装: ${{"ship-loop": "ship-loop 中", finish: "finish 中", "fix-loop": "fix-loop 中", done: "完了"}[a.go.stage] || esc(a.go.stage)}</span>`);
       }
-      const slot = i.slot !== null && i.slot !== undefined ? `[${i.slot}] ` : "";
+      const slot = i.slot !== null && i.slot !== undefined ? `${slotName(i.slot)} ` : "";
       // タイトルの行は Redmine 欄の行と同じ部品: 優先度・ステータス（押すと変更）・「#番号: 件名」（乗せると吹き出し。⧉・▶・移動は吹き出しの中）・✎
       // ステータスの変更は rmSt（番号は数値）で持つので、番号を数値にして渡す
       const r = { ...i, id: Number(i.id) };
@@ -2017,7 +2022,7 @@ function renderMini() {
   $("mini-usage").hidden = !usage;
   const act = v.tmux || !mini.slots ? [] : mini.slots.filter((s) => s.state === "busy" || s.state === "wait");
   $("mini-panes").innerHTML = act.map((s) =>
-    `<button type="button" class="mini-pane ${s.state}" data-slot="${s.slot}" title="${esc(cellTip(s))}">[${s.slot}] ${esc(s.env)} ${PANE_STATES[s.state]}</button>`).join("");
+    `<button type="button" class="mini-pane ${s.state}" data-slot="${s.slot}" title="${esc(cellTip(s))}">${slotName(s.slot)} ${esc(s.env)} ${PANE_STATES[s.state]}</button>`).join("");
   $("mini-panes").hidden = !act.length;
   $("mini-wrap").hidden = !usage && !act.length;
 }
@@ -2063,7 +2068,7 @@ async function loadPane() {
   try {
     const d = await (await fetch(`/api/pane?slot=${modalSlot}`)).json();
     if (d.error) { body.textContent = d.error; return; }
-    $("modal-title").textContent = d.title;
+    $("modal-title").textContent = relabel(d.title);
     renderActions(d);
     if (body.textContent !== d.text) body.textContent = d.text;
     $("modal-meta").textContent = `更新 ${new Date().toLocaleTimeString("ja-JP")}`;
@@ -2092,7 +2097,7 @@ $("panes").addEventListener("click", (e) => { const c = e.target.closest(".cell[
 // マウスを乗せたときの説明: 1行目に「[9] env3 claude -> [3][10]」、2行目以降に作業名・スキル
 // 2行目は、付けたタイトル（tmux の枠と同じ文字）。付けていなければ出さない
 function cellTip(s) {
-  const head = `[${s.slot}] ${s.env} ${s.kind}${s.link ? ` -> ${s.link.slots.map((n) => `[${n}]`).join("")}` : ""}`;
+  const head = `${slotName(s.slot)} ${s.env} ${s.kind}${s.link ? ` -> ${s.link.slots.map(slotName).join("")}` : ""}`;
   return [head, s.label ? `タイトル: ${s.label}` : "", s.skill ? skillTip(s) : ""].filter(Boolean).join("\n");
 }
 
@@ -2100,7 +2105,7 @@ function cellTip(s) {
 function linkHtml(s) {
   if (!s.link) return "";
   const env = s.link.from === "codex_slot";
-  return `<span class="cell-link${env ? " env" : ""}" title="${env ? "起動時の CODEX_SLOT" : "ダッシュボードで設定"}">→${s.link.slots.map((n) => `[${n}]`).join("")}</span>`;
+  return `<span class="cell-link${env ? " env" : ""}" title="${env ? "起動時の CODEX_SLOT" : "ダッシュボードで設定"}">→${s.link.slots.map(slotName).join("")}</span>`;
 }
 
 // 連動先を選ぶ欄。印はペインに付き、ct-link スキルが CODEX_SLOT より先に見る
@@ -2116,16 +2121,16 @@ function renderLink() {
   // 連動先は複数選べる。起動時の CODEX_SLOT の連動先は、最初からチェックした状態で出す
   const boxes = Array.from({ length: 12 }, (_, i) => i + 1).filter((n) => n !== modalSlot).map((n) => {
     const t = window.__slots[n];
-    return `<label title="${t ? `${esc(t.env)} ${esc(t.kind)}` : ""}"><input type="checkbox" class="link-cb" value="${n}" ${cur.includes(n) ? "checked" : ""}>[${n}]</label>`;
+    return `<label title="${t ? `${esc(t.env)} ${esc(t.kind)}` : ""}"><input type="checkbox" class="link-cb" value="${n}" ${cur.includes(n) ? "checked" : ""}>${slotName(n)}</label>`;
   }).join("");
   $("modal-link").innerHTML = `<span class="label">連動先:</span>${boxes}
-    <button id="link-set">設定</button><button id="link-clear">外す</button><span class="label">（今: ${cur.length ? `${cur.map((n) => `[${n}]`).join("")}・` : ""}${from}）</span>
+    <button id="link-set">設定</button><button id="link-clear">外す</button><span class="label">（今: ${cur.length ? `${cur.map(slotName).join("")}・` : ""}${from}）</span>
     ${s.skill ? `<span class="label">スキル:</span><span class="${s.skill_done ? "skill-done" : ""}" title="${esc(skillTip(s))}">${skillText(s)}</span>` : ""}`;
   const save = async (targets) => {
     try {
       const res = await fetch("/api/link", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" }, body: JSON.stringify({ slot: modalSlot, targets }) });
       const d = await res.json();
-      $("modal-meta").textContent = d.error || d.message || "";
+      $("modal-meta").textContent = relabel(d.error || d.message || "");
     } catch (e) { $("modal-meta").textContent = "送れませんでした"; }
     linkKey = ""; await refreshPanes();
   };
@@ -2259,7 +2264,7 @@ async function cli(action, kind, mode, cmd) {
   try {
     const res = await fetch("/api/cli", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" }, body: JSON.stringify({ action, kind, mode, slot: modalSlot }) });
     const d = await res.json();
-    $("modal-meta").textContent = d.error || d.message || "";
+    $("modal-meta").textContent = relabel(d.error || d.message || "");
   } catch (e) { $("modal-meta").textContent = "送れませんでした"; }
   pendingCli = ""; actionsKey = "";
   await loadPane(); refreshPanes();
@@ -2607,7 +2612,7 @@ document.addEventListener("toggle", (e) => {
 // Redmine 欄とメモの見出しで同じものを出す
 function rmInfo(i, latestOnly = false) {
     const td = todayOf(i);
-    const sess = i.sessions.map((x) => `<span class="rm-sess ${x.state}">▶ [${x.slot}] ${esc(x.env)} ${esc(x.kind)} ${PANE_STATES[x.state] || ""}${x.skill ? ` <span class="${x.skill_done ? "skill-done" : ""}">${skillText(x)}</span>` : ""}</span>`);
+    const sess = claudeSess(i.sessions).map((x) => `<span class="rm-sess ${x.state}">▶ ${slotName(x.slot)} ${esc(x.env)} ${esc(x.kind)} ${PANE_STATES[x.state] || ""}${x.skill ? ` <span class="${x.skill_done ? "skill-done" : ""}">${skillText(x)}</span>` : ""}</span>`);
     // ブランチは環境ごとにまとめる。checkout 中のものは太字
     const byEnv = {};
     // 退避用の backup/ は数だけ出す（checkout 中なら名前も出す）
@@ -2700,7 +2705,7 @@ function rmFilterFn(v) {
 }
 function rmText(i) {
   return [`#${i.id}`, i.subject, i.status, i.priority, ...i.branches.map((b) => `${b.env} ${b.branch}`),
-    ...i.sessions.map((x) => `[${x.slot}] ${x.env} ${x.kind} ${x.skill}`), ...i.relations.map((r) => `#${r.id}`), ...i.history.map((h) => h.env)].join(" ").toLowerCase();
+    ...claudeSess(i.sessions).map((x) => `${slotName(x.slot)} ${x.env} ${x.kind} ${x.skill}`), ...i.relations.map((r) => `#${r.id}`), ...i.history.map((h) => h.env)].join(" ").toLowerCase();
 }
 function renderRmAll() {
   if (!rmData) return;
@@ -3401,7 +3406,7 @@ $("send-go").onclick = async () => {
     const res = await (await fetch("/api/send", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" },
       body: JSON.stringify({ slot: snd.slot, cmd: sndCmd(), tickets: snd.tickets, free: sndFree(), ...(snd.launch ? { launch: snd.launch } : {}) }) })).json();
     if (res.error) throw new Error(res.error);
-    snd.msg = res.message; snd.msgCls = res.ok ? "ok" : "err";
+    snd.msg = relabel(res.message); snd.msgCls = res.ok ? "ok" : "err";
     refreshPanes();
   } catch (e) { snd.msg = e.message || "Mac に接続できません"; snd.msgCls = "err"; }
   snd.busy = false; sndRender();
@@ -4515,7 +4520,7 @@ const ftSlotKey = () => { try { return localStorage.getItem("dd_ft_slot") || "";
 function renderFooter() {
   const slots = window.__slots || {};
   const list = Object.values(slots).sort((a, b) => a.slot - b.slot);
-  $("ft-dots").innerHTML = list.map((s) => `<button type="button" class="ft-dot ${esc(s.state)}" data-slot="${s.slot}" title="${esc(`${s.slot === 0 ? "★ MAIN hub" : `[${s.slot}] ${s.env}`} ${s.kind} ${PANE_STATES[s.state] || s.state}${s.label ? `\n${s.label}` : ""}`)}">${s.slot === 0 ? "★" : s.slot}</button>`).join("");
+  $("ft-dots").innerHTML = list.map((s) => `<button type="button" class="ft-dot ${esc(s.state)}" data-slot="${s.slot}" title="${esc(`${s.slot === 0 ? "★ MAIN hub" : `${slotName(s.slot)} ${s.env}`} ${s.kind} ${PANE_STATES[s.state] || s.state}${s.label ? `\n${s.label}` : ""}`)}">${s.slot === 0 ? "★" : slotName(s.slot).slice(1, -1)}</button>`).join("");
   // 確認待ちの枠は、番号とタイトルの先頭のチケット番号を文字でも出す（押すと詳細画面）
   const waits = list.filter((s) => s.state === "wait"), busy = list.filter((s) => s.state === "busy");
   $("ft-waits").innerHTML = waits.map((s) => `<a data-slot="${s.slot}" title="${esc(s.label || "")}">${slotName(s.slot)} 確認待ち${s.label ? `: ${esc(s.label)}` : ""}</a>`).join("");
@@ -4527,7 +4532,7 @@ function renderFooter() {
   bd.parentNode.title = `tmux の枠の状態（確認待ち ${waits.length}・処理中 ${busy.length}）`;
   // 送り先: 入力待ちの枠だけ選べる。入力中に描き直しても選択は変えない
   const sel = $("ft-slot"), cur = sel.value || ftSlotKey();
-  const opts = `<option value="">送り先</option>` + list.map((s) => `<option value="${s.slot}" ${s.state === "idle" ? "" : "disabled"}>${esc(`${s.slot === 0 ? "★MAIN" : `[${s.slot}] ${s.env}`} ${s.kind}${s.state === "idle" ? "" : `（${PANE_STATES[s.state] || s.state}）`}`)}</option>`).join("");
+  const opts = `<option value="">送り先</option>` + list.map((s) => `<option value="${s.slot}" ${s.state === "idle" ? "" : "disabled"}>${esc(`${s.slot === 0 ? "★MAIN" : `${slotName(s.slot)} ${s.env}`} ${s.kind}${s.state === "idle" ? "" : `（${PANE_STATES[s.state] || s.state}）`}`)}</option>`).join("");
   if (sel.dataset.html !== opts) { sel.innerHTML = opts; sel.dataset.html = opts; }
   sel.value = cur && sel.querySelector(`option[value="${cur}"]:not([disabled])`) ? cur : "";
   sel.title = sel.value && slots[sel.value] && slots[sel.value].label ? `送り先の枠: ${slots[sel.value].label}` : "送り先の枠（入力待ちの枠だけ選べます）";
@@ -4656,7 +4661,7 @@ async function docsAction(kind, n) {
       body: JSON.stringify(many ? { tickets: n } : { ticket: n }) })).json();
   } catch (e) { d = { error: e.message }; }
   btns.forEach((b) => { b.disabled = false; });
-  alert(d.error ? `失敗しました: ${d.error}` : d.message);
+  alert(relabel(d.error ? `失敗しました: ${d.error}` : d.message));
   if (many && !d.error) docsSel.clear();
   loadDocs(true);
 }
@@ -4750,7 +4755,7 @@ $("ft-send").addEventListener("submit", async (e) => {
     const res = await (await fetch("/api/send", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" },
       body: JSON.stringify({ slot: Number(slot), cmd: "", tickets: [], free }) })).json();
     if (res.error) throw new Error(res.error);
-    ftMsg(res.message, res.ok ? "ok" : "err");
+    ftMsg(relabel(res.message), res.ok ? "ok" : "err");
     if (res.ok) $("ft-text").value = "";
     refreshPanes();
   } catch (er) { ftMsg(er.message || "Mac に接続できません", "err"); }
@@ -4824,7 +4829,7 @@ function tkRow(i) {
   const pin = i.pin
     ? `<button type="button" class="tk-pin on" data-tkpin="${i.id}" aria-label="固定 ${i.pin} 番目">${tkPinMark(i.pin)}</button>`
     : `<button type="button" class="tk-pin" data-tkpin="${i.id}" aria-label="固定していない">＋</button>`;
-  const sess = (i.sessions || []).map((x) => `<span class="rm-sess ${x.state}" title="${esc(`${x.env} ${x.kind} ${PANE_STATES[x.state] || ""} ${x.skill || ""}`)}">▶[${x.slot}]</span>`).join("");
+  const sess = claudeSess(i.sessions).map((x) => `<span class="rm-sess ${x.state}" title="${esc(`${x.env} ${x.kind} ${PANE_STATES[x.state] || ""} ${x.skill || ""}`)}">▶${slotName(x.slot)}</span>`).join("");
   const rs = (i.reasons || []).filter((r) => r.kind !== "assigned")
     .map((r) => `<span class="tk-rs ${r.turn === "me" ? "me" : ""}">${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.text)}</a>` : esc(r.text)}</span>`).join("");
   const memo = window.__memoHas && window.__memoHas(String(i.id));

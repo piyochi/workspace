@@ -23,7 +23,7 @@
 
 ## 管理する12枠（monitor タブ）
 
-**表示名（2026-12-13〜）**: 枠の上の表示は環境番号（[N]=環境N の Claude・[N-sub]=環境N の Codex）。中の番号 1〜12（@cm_title・slots.json・スクリプトの引数）はそのまま。ユーザーへの報告は表示名で書く（中の番号 n → 環境 (n+1)/2、偶数は -sub）。キーは monitor タブで Alt+N・Alt+Shift+N。詳細はメモリ feedback_slot_labels_env.md
+**表示名（2026-12-13〜）**: 枠の上の表示は環境番号（[N]=環境N の Claude・[N-sub]=環境N の Codex）。中の番号 1〜12（@cm_title・slots.json・autopilot.json・ダッシュボードの /api/panes）はそのまま。hub のコマンド（/na-to・/na-list・/na-next・/na-go・/na-slot・/na-boot・hub_slots.py・hub_status.py など）は引数も出力も表示名（`/na-to 3 …` は環境3 の Claude。7〜12 は誤り扱い。変換は `hub/bin/slotname.py`）。env_reset.py・hub_docker.py --slot など中だけで使うものは中の番号のまま。ユーザーへの報告も表示名で書く（中の番号 n → 環境 (n+1)/2、偶数は -sub）。キーは monitor タブで Alt+N・Alt+Shift+N。詳細はメモリ feedback_slot_labels_env.md
 
 定義は `~/.tmuxp/ticket_v2_project/monitor.txt`。奇数枠が Claude、偶数枠がその相方の Codex（`CODEX_SLOT`）。
 
@@ -50,7 +50,7 @@
 - **`/na-slots-status [枠…]`**（2026-11-26〜）: 全部の枠の今の状態を Claude が表で答える（hook で止めない・ポップアップを使わない）。材料は `bin/hub_slots.py`（/api/panes・/api/watch・各枠の画面・statusline の最後の動き・ct-fix-loop の state.json・autopilot.json・docker.json）。先頭に「あなたの番」（質問・確認待ち・未送信の入力）、表は 枠・チケット・状態・何を待っているか・最後の動き・次に止まる所、最後に気になる点と次の一手（コマンドの形の提案だけ。送らない）
   - **ユーザーが見るときは `/na-list`**: Claude の枠（奇数枠）だけを1枠2行（状態・チケット・ブランチ・会話量・完了時刻／最後の応答の末尾）で画面に出す。`/na-to` と同じ hook（`na_to.py --hook`）が表示してプロンプトを止めるので、hub の会話を消費しない。スキル本体 `hub/skills/na-list/SKILL.md` を hub の `.claude/skills/na-list` からシンボリックリンク（`.git/info/exclude` 済み）
   - **一覧はポップアップで操作する**（2026-11-25〜）: `/na-list`・`/na-list 枠 [行数]`・`/na-watch [refresh]`・`/na-redmine [引数]`・`/na-order`（引数なし）は、hub の tmux のクライアントにポップアップ（94%×90%）を開き、その中の `hub_tui.py` がデータを取って描く（hook はすぐ返し、hook の文は「ポップアップで開きました」の1行だけ）。一覧: ↑↓ j k 選ぶ・→ l 選んだ行を全文に広げる・← h たたむ・a 全部広げる/たたむ・Enter 詳細・o ブラウザ・r 取り直す（15 秒ごとにも取り直す）・g G 先頭/末尾・q Esc 閉じる。詳細（長い行は折り返して全部出す）: ↑↓ PgUp PgDn スクロール・r・o・Esc ← q で一覧へ戻る。Enter の行き先: /na-list → その枠の詳細（要約・監視のカード・画面の末尾 80 行）／/na-watch → チケットのカード・自動の依頼の結果と直近5件の記録・枠の詳細／/na-redmine → 件名・優先度・ステータス・待ち・作業中の枠・最新コメント（ダッシュボードの取得分。先頭約200字）・URL・枠の詳細／/na-order → /na-redmine と同じ詳細。/na-order の一覧だけ K J（Shift）で選んだチケットを1つ上・下へ動かし、x で固定から外す（order.json にすぐ保存。監視の対象も変わる。引数ありの /na-order は従来どおり hook の文）。部品は `hub_popup.py`（色・カード・枠の詳細）と `hub_pager.py`（キーの読み取り。Esc の後 50ms 続きが無ければ Esc）。hook の文（Claude Code が必ず黄色で出す）で出すのは、ポップアップを開けない・引数が誤りのときだけ
-  - **1枠だけ詳しく見るときは `/na-list 枠 [行数]`**（例 `/na-list 7`・`/na-list 7 60`。偶数の Codex の枠も可）: その枠の1枠2行の要約、監視（`/na-order` で固定したチケット）に載っていれば流れの印と自動の依頼の状況、画面の末尾（入力欄から下を除く。既定 30 行・最大 150 行）を出す。実装は `hub_status.py` の `detail_text`・`screen_body`
+  - **1枠だけ詳しく見るときは `/na-list 枠 [行数]`**（例 `/na-list 4`・`/na-list 4 60`。`4-sub` で Codex の枠も可）: その枠の1枠2行の要約、監視（`/na-order` で固定したチケット）に載っていれば流れの印と自動の依頼の状況、画面の末尾（入力欄から下を除く。既定 30 行・最大 150 行）を出す。実装は `hub_status.py` の `detail_text`・`screen_body`
   - **ct-redmine の前の過去のセッションの確認**（個人の `~/.claude/settings.json` の UserPromptSubmit hook → `~/.local/share/ticket-v2/bin/ticket_sessions.py --hook`。全環境の Claude に効く。Codex は対象外）: hub（MAIN）から `/na-to`・`/na-next`・自動の依頼で `/ct-redmine 番号`（参照だけ）を送ったときだけ（`na_to.py` が `hub/sent/pane-<n>.json` に送った印を書き、hook が2分以内・同じ文なら hub からと判断。枠で直接打ったときは聞かない）、`~/.claude/history.jsonl` からその番号が出てくる過去のセッション（hub の会話・`/na-` の指示は除く）と `~/.claude/tmp/ct-handoff/番号_session_handoff.md` を探し、見つかれば Redmine を読む前に「開き直す（C-r の ctrl-o 相当。同じ workspace で、いま別の枠で開いていないものだけ）・会話を読み込んでから続ける（ctrl-t 相当。`handoff` で直近 10 往復を書き出す）・引き継ぎを読む・使わずに新しく読む」を聞く。hub から送ったときもその枠で質問になって止まる（`/na-watch` は質問中）
   - hub の Claude が見るときは `python3 ~/.local/share/ticket-v2/hub/bin/hub_status.py`（12枠を1行ずつ要約。--active で起動中だけ、--compact で /na-list と同じ形）。詳しく見る枠だけ `tmux_link.py read %ID`
 - Redmine のチケットの把握（2026-11-25〜）
@@ -85,7 +85,7 @@
   - 自動の依頼の失敗（枠が無い・送れない）は tmux と Slack DM で1回だけ知らせる
   - **本番の問題のチケット**: 件名・説明に「本番・障害・負荷・急増・検知・アラート・ECPU・タイムアウト・遅い・エラー・問い合わせ」などがあれば本番の問題と自動で判断し、ct-analyze を頼む前に **そのチケットで最初の1回だけ** tmux と Slack で確かめる（送らずに止まる）。`/na-next 番号 prod` で本番の DB・Redis・ログの読み取り専用の精査を依頼文に足して送る、`noprod` で足さずに送る（答えは autopilot.json の `prod` に残り、以後は聞かない）
   - 送信（na_to.py）は、入力待ちが3秒続き入力欄が空のままかを確かめてから送る（処理の合間の一瞬の入力待ちで送ると「Queued」になる）
-  - 番号を省いて枠だけ（`/na-next 7`・`/na-go 1`）を指定すると、その枠で作業中のチケットを使う（枠のタイトル `#番号` か会話の作業番号。複数・不明なら止まる）。偶数の枠（Codex）は相方の Claude の枠（-1）に読み替える
+  - 番号を省いて枠だけ（`/na-next 4`・`/na-go 1`）を指定すると、その枠で作業中のチケットを使う（枠のタイトル `#番号` か会話の作業番号。複数・不明なら止まる）。Codex の枠（`4-sub`）は相方の Claude の枠（`4`）に読み替える
   - **モデルと思考の深さの自動選択**（2026-11-25〜）: 自動で頼むとき（/na-next・/na-go・続きの自動の依頼）は、スキルの前に `/model`・`/effort` を枠へ送る。表は `server.py` の `MODEL_TABLE`
     - ct-redmine は sonnet・medium。ただしチケットの説明・コメントに Google Slides の URL か、画像・PDF の添付があれば opus・high（画像を読むので）
     - ct-analyze・ct-architect・ct-planner・ct-pr-turn・ct-fix-loop は opus・high。ct-issue-docs・ct-ship-loop・ct-finish は opus・medium。ct-sweep・ct-scope は sonnet・medium。コミットは sonnet・low

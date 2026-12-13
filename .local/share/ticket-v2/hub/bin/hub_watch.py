@@ -27,6 +27,8 @@ import urllib.request
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hub_redmine as hr  # noqa: E402  （dash_get を共有する）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slotname as sn  # noqa: E402  （枠の呼び名 [N]/[N-sub]。2026-12-13）
 
 SLOTS_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "slots.json")  # hub/slots.json
 MARK = {"done": "✓", "running": "▶", "question": "?", "skip": "✗", "": "・"}
@@ -52,7 +54,7 @@ def flow_lines(flow, per=3):
 
 def item_block(i, d, k=None):
     """1チケット分を「見出し＋ラベル付きの行」で返す。/na-watch と /na-list 枠 で使う"""
-    slot = f" [{i['slot']}]" if i.get("slot") is not None else ""
+    slot = f" {sn.label(i['slot'])}" if i.get("slot") is not None else ""
     head = ("👀 " if i.get("attention") else "") + (f"{k}. " if k else "")
     out = [f"{head}#{i['id']}【{i.get('priority') or '?'}】{i.get('status', '')}{slot} {i['state_label']}"
            + (f" · {i['skill'].removeprefix('ct-')}" if i.get("skill") else "")]
@@ -77,7 +79,7 @@ def item_block(i, d, k=None):
         last = a.get("last") or {}
         # 今日より前の依頼は日付も出す（「18:55」だけだと今日のことに見えた。2026-11-26）
         when = time.strftime("%H:%M" if time.strftime("%Y%m%d", time.localtime(last.get("at") or 0)) == time.strftime("%Y%m%d") else "%m/%d %H:%M", time.localtime(last.get("at") or 0)) if last else ""
-        row("自動", f"[{a.get('slot')}] " + (f"{last.get('skill', '').removeprefix('ct-')} {'送信' if last.get('ok') else '失敗'} {when}" if last else "開始"))
+        row("自動", (sn.label(a['slot']) if a.get('slot') else "[?]") + " " + (f"{last.get('skill', '').removeprefix('ct-')} {'送信' if last.get('ok') else '失敗'} {when}" if last else "開始"))
         if a.get("go"):
             row("", "実装: " + {"ship-loop": "ship-loop 中", "finish": "finish 中", "fix-loop": "fix-loop 中", "done": "完了"}.get(a["go"].get("stage"), a["go"].get("stage", "")))
     return out
@@ -133,8 +135,8 @@ def split_note(args, words):
     例: /na-next 15018 1 15026と内容が被ってるので先にそれを確認して → 補足は「15026と内容が…」（2026-11-25 補足が [1] に届かなかった）"""
     head, seen = [], set()
     for k, a in enumerate(args):
-        if re.fullmatch(r"#?\d+", a):
-            kind = "ticket" if len(a.lstrip("#")) >= 4 else "slot"
+        if re.fullmatch(r"#?\d{4,}", a) or re.fullmatch(r"\[?\d{1,2}(\s*-?\s*(sub|s|codex))?\]?", a, re.I):
+            kind = "ticket" if re.fullmatch(r"#?\d{4,}", a) else "slot"  # 枠は 7〜12 なども枠として読み、後で誤りにする
             if kind in seen:  # 2つ目の番号（/na-next 15018 1 15026 と被ってる）は補足の一部
                 return head, " ".join(args[k:])
             seen.add(kind)
@@ -153,16 +155,17 @@ def next_cmd(args):
     prod・noprod: ct-analyze に本番の DB・Redis・ログの精査を含めるか（本番の問題と自動で判断したチケットは、最初の1回だけ聞いて止まる）"""
     args, note = split_note(args, ("sweep", "scope", "dry", "prod", "noprod", "fix", "new", "overlap"))
     opt, args = model_args(args)
-    nums = [a for a in args if re.fullmatch(r"#?\d+", a)]
-    tickets = [a.lstrip("#") for a in nums if len(a.lstrip("#")) >= 4]
-    slots = [int(a) for a in nums if len(a.lstrip("#")) <= 2]
+    tickets = [a.lstrip("#") for a in args if re.fullmatch(r"#?\d{4,}", a)]
+    slots = [sn.parse(a) for a in args if re.fullmatch(r"\[?\d{1,2}(\s*-?\s*(sub|s|codex))?\]?", a, re.I)]
+    if None in slots:
+        return "⛔ 枠は [1]〜[6]（Claude）・[1-sub]〜[6-sub] で指定してください（例: /na-next 14926 4）"
     if len(tickets) > 1 or len(slots) > 1 or (not tickets and not slots):
-        return "⛔ 書き方: /na-next 番号 [枠] [sweep] [scope] [補足の指示]・/na-next 枠（その枠の作業中のチケット）（例: /na-next 14926・/na-next 14926 7・/na-next 14926 sweep scope）"
+        return "⛔ 書き方: /na-next 番号 [枠] [sweep] [scope] [補足の指示]・/na-next 枠（その枠の作業中のチケット）（例: /na-next 14926・/na-next 14926 4・/na-next 14926 sweep scope。枠は [1]〜[6]）"
     r = dash_post("/api/watch/next", {"ticket": tickets[0] if tickets else None, "slot": slots[0] if slots else None,
                                      "sweep": "sweep" in args, "scope": "scope" in args, "dry": "dry" in args, "note": note,
                                      "prod": True if "prod" in args else (False if "noprod" in args else None),
                                      "flow": "fix" if "fix" in args else ("new" if "new" in args else None), "overlap": "overlap" in args, **opt})
-    return r.get("msg") if r.get("ok") else f"⛔ 送っていません: {r.get('msg') or r.get('error')}"
+    return sn.relabel_text(r.get("msg") if r.get("ok") else f"⛔ 送っていません: {r.get('msg') or r.get('error')}")
 
 
 def go_cmd(args):
@@ -178,15 +181,16 @@ def go_cmd(args):
             branch = a.split("=", 1)[1]
         else:
             rest.append(a)
-    nums = [a for a in rest if re.fullmatch(r"#?\d+", a)]
-    tickets = [a.lstrip("#") for a in nums if len(a.lstrip("#")) >= 4]
-    slots = [int(a) for a in nums if len(a.lstrip("#")) <= 2]
+    tickets = [a.lstrip("#") for a in rest if re.fullmatch(r"#?\d{4,}", a)]
+    slots = [sn.parse(a) for a in rest if re.fullmatch(r"\[?\d{1,2}(\s*-?\s*(sub|s|codex))?\]?", a, re.I)]
+    if None in slots:
+        return "⛔ 枠は [1]〜[6]（Claude）・[1-sub]〜[6-sub] で指定してください（例: /na-go 14926 3）"
     if len(tickets) > 1 or len(slots) > 1 or (not tickets and not slots):
-        return "⛔ 書き方: /na-go 番号 [枠] [--branch 名前] [force]・/na-go 枠（その枠の作業中のチケット）（例: /na-go 14926・/na-go 14926 5 --branch feature/14926_2）"
+        return "⛔ 書き方: /na-go 番号 [枠] [--branch 名前] [force]・/na-go 枠（その枠の作業中のチケット）（例: /na-go 14926・/na-go 14926 3 --branch feature/14926_2。枠は [1]〜[6]）"
     r = dash_post("/api/watch/go", {"ticket": tickets[0] if tickets else None, "slot": slots[0] if slots else None, "branch": branch,
                                    "force": "force" in rest, "dry": "dry" in rest, "note": note,
                                    "flow": "fix" if "fix" in rest else ("new" if "new" in rest else None), "overlap": "overlap" in rest, **opt})
-    return r.get("msg") if r.get("ok") else f"⛔ 送っていません: {r.get('msg') or r.get('error')}"
+    return sn.relabel_text(r.get("msg") if r.get("ok") else f"⛔ 送っていません: {r.get('msg') or r.get('error')}")
 
 
 def slot_cmd(args):
@@ -197,15 +201,15 @@ def slot_cmd(args):
     except (OSError, ValueError):
         off = set()
     if args:
-        op, nums = args[0], [int(a) for a in args[1:] if a.isdigit()]
-        if op not in ("off", "on") or not nums or any(not 1 <= n <= 12 for n in nums):
-            return "⛔ 書き方: /na-slot off 11 12・/na-slot on 11（引数なしで表示）"
+        op, nums = args[0], [sn.parse(a) for a in args[1:]]
+        if op not in ("off", "on") or not nums or any(n is None for n in nums):
+            return "⛔ 書き方: /na-slot off 6 6-sub・/na-slot on 6（引数なしで表示。枠は [1]〜[6]・[1-sub]〜[6-sub]）"
         off = off | set(nums) if op == "off" else off - set(nums)
         tmp = SLOTS_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"off": sorted(off), "updated": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, f, ensure_ascii=False)
         os.replace(tmp, SLOTS_FILE)
-    return "自動で割り当てない枠: " + (" ".join(f"[{n}]" for n in sorted(off)) if off else "なし")
+    return "自動で割り当てない枠: " + (" ".join(sn.label(n) for n in sorted(off)) if off else "なし")
 
 
 def run(args):

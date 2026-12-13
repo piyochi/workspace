@@ -22,6 +22,8 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hub_status as hs  # noqa: E402  （tmux_link の読み込みも hub_status 側で行う）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slotname as sn  # noqa: E402  （枠の呼び名 [N]/[N-sub]。2026-12-13）
 
 tl = hs.tl
 PREFIX = re.compile(r"^\s*/na-to(?:\s+|$)")
@@ -48,7 +50,7 @@ def find_slot(slot):
         m = hs.SLOT_RE.match(hs.slot_title(p["title"]))
         if m and int(m.group(1)) == slot:
             return p
-    raise Refuse(f"monitor タブに [{slot}] の枠が見つかりません")
+    raise Refuse(f"monitor タブに {sn.label(slot)} の枠が見つかりません")
 
 
 SENT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sent")  # hub/sent/pane-<n>.json
@@ -107,7 +109,7 @@ def server_status_cmd(args):
         for s in hr.dash_get("/api/panes").get("slots", []):
             if s["kind"] == "claude":
                 for t in s.get("tickets") or ([s["ticket"]] if s.get("ticket") else []):
-                    slots.setdefault(t, f"[{s['slot']}] {label.get(s['state'], s['state'])}")
+                    slots.setdefault(t, f"{sn.label(s['slot'])} {label.get(s['state'], s['state'])}")
     except Exception:
         pass
     return head + hd.report(detail=True, slots=slots)
@@ -116,14 +118,15 @@ def server_status_cmd(args):
 def send(args_text, busy_ok=False):
     """busy_ok: 処理中の枠にも送る（/na-to で手で打った指示。Claude Code は処理中の入力を今の処理の途中で読む。2026-11-25 ユーザー指定）。
     自動の依頼（/na-next・/na-go・autopilot）は /model・/effort を先に送るので、入力待ちのときだけ送る"""
-    m = re.match(r"^(\d+)\s+(.+)$", args_text.strip(), re.DOTALL)
-    if not m:
-        raise Refuse("書き方: /na-to <枠番号> <指示>（例: /na-to 3 /ct-redmine 14926）")
-    slot, text = int(m.group(1)), m.group(2).strip()
+    m = re.match(r"^(\S+)\s+(.+)$", args_text.strip(), re.DOTALL)
+    slot = sn.parse(m.group(1)) if m else None
+    if not m or slot is None:
+        raise Refuse("書き方: /na-to <枠> <指示>（例: /na-to 3 /ct-redmine 14926。枠は [1]〜[6]）")
+    text = m.group(2).strip()
     if slot % 2 == 0:
-        raise Refuse(f"[{slot}] は Codex の枠です。Codex には相方の Claude（[{slot - 1}]）から送ってください")
+        raise Refuse(f"{sn.label(slot)} は Codex の枠です。Codex には相方の Claude（{sn.label(slot - 1)}）から送ってください")
     p = find_slot(slot)
-    label = f"{p['title']}（{p['id']}）"
+    label = f"{sn.label_title(p['title'])}（{p['id']}）"
     if p["prod"]:
         raise Refuse(f"{label} は本番系の枠なので送りません")
     if p["state"] != "claude":
@@ -213,11 +216,10 @@ def hook_main():
         try:
             if args:
                 # /na-list 枠 [行数]: その枠だけを詳しく（要約・監視の状態・画面の末尾。既定 30 行・最大 150 行）
-                if not args[0].lstrip("[").rstrip("]").isdigit() or not 1 <= int(args[0].strip("[]")) <= 12 \
-                        or (len(args) > 1 and not args[1].isdigit()):
-                    raise Refuse("書き方: /na-list（Claude の枠の一覧）・/na-list 枠 [行数]（例: /na-list 7・/na-list 7 60）")
+                if sn.parse(args[0]) is None or (len(args) > 1 and not args[1].isdigit()):
+                    raise Refuse("書き方: /na-list（Claude の枠の一覧）・/na-list 枠 [行数]（例: /na-list 4・/na-list 4-sub 60）")
                 n = min(int(args[1]), 150) if len(args) > 1 else 30
-                msg = f"na-list [{args[0].strip('[]')}]\n" + hs.detail_text(int(args[0].strip("[]")), n, color=True)
+                msg = f"na-list {sn.label(sn.parse(args[0]))}\n" + hs.detail_text(sn.parse(args[0]), n, color=True)
             else:
                 # hub が送るのは Claude の枠（奇数枠）だけなので、一覧も Claude の枠だけにする（2026-11-25 ユーザー指定）
                 rows = [r for r in hs.collect("monitor") if r["slot"] % 2 == 1]
@@ -321,8 +323,8 @@ def tui_args(prompt):
         a = (m.group(1) or "").split()
         if not a:
             return ["list"]
-        if a[0].strip("[]").isdigit() and 1 <= int(a[0].strip("[]")) <= 12 and (len(a) == 1 or (len(a) == 2 and a[1].isdigit())):
-            return ["slot", a[0].strip("[]")] + ([str(min(int(a[1]), 150))] if len(a) > 1 else [])
+        if sn.parse(a[0]) is not None and (len(a) == 1 or (len(a) == 2 and a[1].isdigit())):
+            return ["slot", str(sn.parse(a[0]))] + ([str(min(int(a[1]), 150))] if len(a) > 1 else [])
         return None
     m = WATCH_PREFIX.match(prompt)
     if m:
@@ -359,7 +361,7 @@ def show_tui(args):
         tui = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hub_tui.py")
         # TMUX_PANE: monitor タブを hub と同じセッションで探すため（ポップアップの中には枠が無い）
         cmd = f"TMUX_PANE={shlex.quote(pane)} python3 -B {shlex.quote(tui)} " + " ".join(shlex.quote(a) for a in args)
-        title = {"list": "na-list", "slot": f"na-list [{args[1]}]" if len(args) > 1 else "na-list", "watch": "na-watch", "redmine": "na-redmine", "order": "na-order"}[args[0]]
+        title = {"list": "na-list", "slot": f"na-list {sn.label(args[1])}" if len(args) > 1 else "na-list", "watch": "na-watch", "redmine": "na-redmine", "order": "na-order"}[args[0]]
         subprocess.Popen(["tmux", "display-popup", "-c", clients[0], "-w", "94%", "-h", "90%", "-b", "rounded", "-T", f" {title} ", "-E", cmd],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return True

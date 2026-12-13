@@ -1,7 +1,7 @@
 ---
 name: na-slots-status
 description: hub 専用。monitor タブの全部の枠（または指定した枠）の今の状態を、Claude が表にまとめて答える（枠・チケット・スキルと手順・何を待っているか・最後の動き・次に止まる所・あなたの番）。「枠の状態」「いまどうなってる」「na-slots-status」などで起動
-argument-hint: "[枠番号…（省略で全部）]"
+argument-hint: "[枠…（省略で全部。例: 3・3-sub）]"
 ---
 
 # na-slots-status（hub 専用・Claude が実行する）

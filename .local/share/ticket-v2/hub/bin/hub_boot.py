@@ -22,6 +22,8 @@ import shutil
 import subprocess
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slotname as sn  # noqa: E402  （枠の呼び名 [N]/[N-sub]。2026-12-13）
 
 HOME = os.path.expanduser("~")
 MONITOR = os.path.join(HOME, ".tmuxp/ticket_v2_project/monitor.txt")
@@ -139,7 +141,7 @@ def main(argv):
         for n, d, cmd in defs:
             p = panes.get(n)
             if not p:
-                print(f"⚠️ [{n}] の枠が見つかりません")
+                print(f"⚠️ {sn.label(n)} の枠が見つかりません")
                 continue
             if not is_shell(p):
                 continue
@@ -148,7 +150,7 @@ def main(argv):
                 tmux("send-keys", "-t", p, "-l", f"cd {d} && {cmd}")
                 tmux("send-keys", "-t", p, "Enter")
             started.append(n)
-        print(("（dry）起動する枠: " if dry else "起動した枠: ") + (" ".join(f"[{n}]" for n in started) or "なし（全部起動済み）"))
+        print(("（dry）起動する枠: " if dry else "起動した枠: ") + (" ".join(sn.label(n) for n in started) or "なし（全部起動済み）"))
 
     if started and not dry:
         # 「Adding a new directory」の確認が出たら Yes（自分の環境のフォルダだけ）。最大60秒
@@ -161,14 +163,14 @@ def main(argv):
                     m = re.search(r"Adding a new directory:\s*\n\s*(\S+)", s)
                     if m and any(m.group(1).startswith(e + "/") for e in envs):
                         tmux("send-keys", "-t", panes[n], "Down", "Enter")
-                        print(f"[{n}] 追加の確認に Yes: {m.group(1).replace(HOME, '~')}")
+                        print(f"{sn.label(n)} 追加の確認に Yes: {m.group(1).replace(HOME, '~')}")
                         continue
                 if "❯" in s or "Ask Codex" in s or "›" in s:
                     pend.discard(n)
             if not pend:
                 break
         for n in sorted(pend):
-            print(f"⚠️ [{n}] がまだ入力待ちになっていません（画面を見てください）")
+            print(f"⚠️ {sn.label(n)} がまだ入力待ちになっていません（画面を見てください）")
 
     for n, d, _ in defs:
         if n % 2 == 0:
@@ -176,16 +178,16 @@ def main(argv):
         t = last_ticket(d)
         pair = [x for x in (n, n + 1) if x in panes]
         if not t:
-            print(f"[{n}][{n + 1}] {os.path.basename(d)}: チケットを判定できないのでタイトルは付けません")
+            print(f"{sn.label(n)}{sn.label(n + 1)} {os.path.basename(d)}: チケットを判定できないのでタイトルは付けません")
             continue
         if dry:
-            print(f"（dry）[{n}][{n + 1}] → #{t}")
+            print(f"（dry）{sn.label(n)}{sn.label(n + 1)} → #{t}")
             continue
         for x in pair:
             r = subprocess.run([TITLE, "--pane", panes[x], "ticket", t], capture_output=True, text=True, timeout=30)
             if r.returncode != 0:
-                print(f"⚠️ [{x}] タイトル失敗: {(r.stderr or r.stdout).strip()[:120]}")
-        print(f"[{n}][{n + 1}] → #{t}")
+                print(f"⚠️ {sn.label(x)} タイトル失敗: {(r.stderr or r.stdout).strip()[:120]}")
+        print(f"{sn.label(n)}{sn.label(n + 1)} → #{t}")
 
 
 if __name__ == "__main__":

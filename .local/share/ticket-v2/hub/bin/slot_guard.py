@@ -10,6 +10,8 @@ import json
 import os
 import re
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slotname as sn  # noqa: E402  （枠の呼び名 [N]/[N-sub]。2026-12-13）
 
 HUB = os.path.expanduser("~/.local/share/ticket-v2/hub")
 
@@ -44,9 +46,10 @@ def main():
     if not off:
         return 0
     hits = set()
-    for m in re.finditer(r"na_to\.py(?:\s+-\S+)*\s+(\d+)\b", cmd):
-        if int(m.group(1)) in off:
-            hits.add(int(m.group(1)))
+    for m in re.finditer(r"na_to\.py(?:\s+-\S+)*\s+(\S+)", cmd):
+        o = sn.parse(m.group(1).strip("'\""))
+        if o in off:
+            hits.add(o)
     panes = re.findall(r"send-keys\b[^;&|\n]*?-t\s+['\"]?(%\d+)", cmd)
     panes += re.findall(r"codex_send\.py[^;&|\n]*?\s['\"]?(%\d+)", cmd)
     if panes:
@@ -54,7 +57,7 @@ def main():
         hits |= {pm[p] for p in panes if pm.get(p) in off}
     if not hits:
         return 0
-    names = "・".join(f"[{n}]" for n in sorted(hits))
+    names = "・".join(sn.label(n) for n in sorted(hits))
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",

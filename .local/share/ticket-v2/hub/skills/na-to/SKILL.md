@@ -1,7 +1,7 @@
 ---
 name: na-to
-description: hub から monitor タブの Claude の枠（奇数枠）に指示を送る。送信は hub の UserPromptSubmit hook が行う
-argument-hint: <枠番号> <指示>（例: 3 /ct-redmine 14926）
+description: hub から monitor タブの Claude の枠（[1]〜[6]）に指示を送る。送信は hub の UserPromptSubmit hook が行う
+argument-hint: <枠> <指示>（例: 3 /ct-redmine 14926。枠は環境番号 [1]〜[6]）
 disable-model-invocation: true
 ---
 

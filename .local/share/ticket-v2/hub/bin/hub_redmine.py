@@ -27,6 +27,8 @@ import sys
 import unicodedata
 import urllib.error
 import urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slotname as sn  # noqa: E402  （枠の呼び名 [N]/[N-sub]。2026-12-13）
 
 sys.dont_write_bytecode = True
 
@@ -96,7 +98,7 @@ def line_pair(i):
     sess = []
     for s in i.get("sessions") or []:
         sk = s.get("skill", "")
-        sess.append(f"[{s['slot']}]{STATE.get(s.get('state'), s.get('state', ''))}{(' ' + sk + ('済' if s.get('skill_done') else '')) if sk else ''}")
+        sess.append(f"{sn.label(s['slot'])}{STATE.get(s.get('state'), s.get('state', ''))}{(' ' + sk + ('済' if s.get('skill_done') else '')) if sk else ''}")
     if sess:
         head += "   " + " ".join(sess)
     parts = []

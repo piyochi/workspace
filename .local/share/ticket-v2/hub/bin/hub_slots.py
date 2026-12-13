@@ -19,6 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hub_docker as hd  # noqa: E402
 import hub_redmine as hr  # noqa: E402
 import hub_status as hs  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slotname as sn  # noqa: E402  （枠の呼び名 [N]/[N-sub]。2026-12-13）
 
 HUB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTO = os.path.join(HUB, "autopilot.json")
@@ -99,7 +101,7 @@ def load(path):
 
 
 def main(argv):
-    want = {int(a) - 1 if int(a) % 2 == 0 else int(a) for a in argv if a.isdigit()}  # Codex の枠は相方の Claude の枠で出す
+    want = {o - 1 if o % 2 == 0 else o for o in (sn.parse(a) for a in argv) if o}  # Codex の枠は相方の Claude の枠で出す
     panes = hr.dash_get("/api/panes")
     watch = hr.dash_get("/api/watch")
     items = {i["id"]: i for i in watch.get("items", [])}
@@ -130,7 +132,7 @@ def main(argv):
         tks = [t for t in (s.get("tickets") or [s.get("ticket")]) if t]
         out.append("")
         rk = rank(n)
-        head = (f"優先 {rk[1] + 1}位 " if rk[0] == 0 else "優先 固定なし ") + f"[{n}] {s['env']} Claude: {STATE.get(s['state'], s['state'])}"
+        head = (f"優先 {rk[1] + 1}位 " if rk[0] == 0 else "優先 固定なし ") + f"{sn.label(n)} {s['env']} Claude: {STATE.get(s['state'], s['state'])}"
         if s["state"] != "stopped":
             head += f"（画面: {scr.get('state', '?')}"
             mv = last_move(s["pane"])
@@ -200,7 +202,7 @@ def main(argv):
         if scr.get("pending"):
             out.append(f"  入力欄に未送信の文: {scr['pending'][:120]}")
         if cx:
-            line = f"  相方 [{n + 1}] Codex: {STATE.get(cx['state'], cx['state'])}"
+            line = f"  相方 {sn.label(n + 1)} Codex: {STATE.get(cx['state'], cx['state'])}"
             if cx["state"] != "stopped" and cxs.get("last"):
                 line += f"・画面: {cxs['last'][:120]}"
             out.append(line)
