@@ -58,18 +58,18 @@ fi
 if [ -d "$SOURCE_TMUXP" ]; then
   echo "Copying $SOURCE_TMUXP to $DEST_TMUXP..."
   mkdir -p "$DEST_TMUXP"
-  rsync -av --exclude='.DS_Store' "$SOURCE_TMUXP/" "$DEST_TMUXP"
+  rsync -av --exclude='.DS_Store' --exclude='*.bak-*' "$SOURCE_TMUXP/" "$DEST_TMUXP"
 fi
 if [ -f "$SOURCE_TMUXP_YAML" ]; then
   echo "Copying $SOURCE_TMUXP_YAML to $DEST_TMUXP_YAML..."
   cp "$SOURCE_TMUXP_YAML" "$DEST_TMUXP_YAML"
 fi
 
-# dev-dashboard をコピー（合言葉入りの config.json・cache・ログは git に入れない）
+# dev-dashboard をコピー（合言葉入りの config.json・パスワード等を書くメモ memo.json・cache・ログ・バックアップは git に入れない）
 if [ -d "$SOURCE_DASHBOARD" ]; then
   echo "Copying $SOURCE_DASHBOARD to $DEST_DASHBOARD..."
   mkdir -p "$DEST_DASHBOARD"
-  rsync -av --exclude='.DS_Store' --exclude='config.json' --exclude='cache/' --exclude='backup/' \
+  rsync -av --exclude='.DS_Store' --exclude='config.json' --exclude='memo.json' --exclude='cache/' --exclude='backup/' --exclude='*.bak-*' \
     --exclude='server.log' --exclude='__pycache__/' \
     "$SOURCE_DASHBOARD/" "$DEST_DASHBOARD"
 fi
@@ -81,7 +81,7 @@ DEST_HUB="$HOME/workspace/.local/share/ticket-v2/hub/"
 if [ -d "$SOURCE_HUB" ]; then
   echo "Copying $SOURCE_HUB to $DEST_HUB..."
   mkdir -p "$DEST_HUB"
-  rsync -av --exclude='.DS_Store' --exclude='__pycache__/' --exclude='order.json*' --exclude='watch.json*' --exclude='watch_notify.json*' --exclude='autopilot.json*' --exclude='slots.json*' --exclude='docker.json*' --exclude='docker.lock' --exclude='sent/' "$SOURCE_HUB/" "$DEST_HUB"  # order.json は /na-order の固定の順、watch*.json・autopilot.json・slots.json・docker.*・sent/ は監視・自動の依頼・順番待ち・hub から送った印の状態（個人の作業状態）
+  rsync -av --exclude='.DS_Store' --exclude='__pycache__/' --exclude='order.json*' --exclude='watch.json*' --exclude='watch_notify.json*' --exclude='autopilot.json*' --exclude='slots.json*' --exclude='docker.json*' --exclude='docker.lock' --exclude='sent/' --exclude='progress/' --exclude='paused' --exclude='slack_dm.json*' --exclude='model_switch*' --exclude='*.bak-*' "$SOURCE_HUB/" "$DEST_HUB"  # order.json は /na-order の固定の順、watch*.json・autopilot.json・slots.json・docker.*・sent/・progress/（枠の報告）・paused（自動の依頼の一時停止）・slack_dm.json・model_switch* は監視・自動の依頼・順番待ち・hub から送った印の状態（個人の作業状態）。*.bak-* は手元のバックアップ
 fi
 
 if [ $? -eq 0 ]; then
