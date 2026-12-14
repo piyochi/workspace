@@ -1366,7 +1366,16 @@ function focusPopHtml(i, here) {
   }).join("");
   const req = i.review_requested.map((r) => `<div>${ext(r.url, `${r.repo === "ticket_v2" ? "front" : "api"}#${r.number}`)} ${esc(r.author)}<span class="why">${esc(r.title)}</span></div>`).join("");
   // 会話（Claude・Codex の記録）に出た、そのチケットの PR とアーティファクトの URL（新しい順）。上の PR 行に出ているものは除く
-  const prLinks = (i.pr_links || []).map((p) => `<div>${ext(p.url, `${p.repo === "ticket_v2" ? "front" : p.repo === "ticket_v2_api" ? "api" : p.repo}#${p.number}`)}<span class="fc-when">${fcDate(p.ts * 1000)} の会話</span></div>`).join("");
+  // PR には件名の「#番号」・作った人・状態を添え、別のチケットの PR は「話に出た別チケットの PR」の行に分ける
+  // （2026-12-14 ユーザー「チケット番号が分かると嬉しい」「今のままだと自分のプルリクだと勘違いする」）
+  const prState = { merged: "マージ済み", closed: "クローズ", open: "" };
+  const prLine = (p) => `<div>${ext(p.url, `${p.repo === "ticket_v2" ? "front" : p.repo === "ticket_v2_api" ? "api" : p.repo}#${p.number}`)}`
+    + `${p.ticket ? ` #${esc(p.ticket)}` : ""}${p.author ? ` ${esc(p.author)}` : ""}${prState[p.state] ? `・${prState[p.state]}` : ""}`
+    + `<span class="fc-when">${fcDate(p.ts * 1000)} の会話</span>${p.title ? `<span class="why">${esc(p.title)}</span>` : ""}</div>`;
+  const prOwn = (i.pr_links || []).filter((p) => !p.ticket || String(p.ticket) === String(i.id));
+  const prOther = (i.pr_links || []).filter((p) => p.ticket && String(p.ticket) !== String(i.id));
+  const prLinks = prOwn.map(prLine).join("");
+  const prOtherLinks = prOther.map(prLine).join("");
   // アーティファクトは1件1行（長いタイトルは「…」）。2件以上なら最新だけ出し、残りは「他 N 件」で開閉する
   const artLine = (a) => `<div class="fc-art"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer" title="${esc([a.title, a.url].filter(Boolean).join("\n"))}">${esc(a.title || a.url.replace(/^https:\/\//, ""))}</a><span class="fc-when">${fcDate(a.ts * 1000)}</span></div>`;
   const artList = i.artifacts || [];
@@ -1377,7 +1386,7 @@ function focusPopHtml(i, here) {
     + `<div class="fc-pop-tags">${tags}${fcPopBtnsHtml(i.id, i.subject || "", i.url || "",
         `<button type="button" class="fc-pop-re" data-re="${esc(i.id)}" title="覚えている分を使わずに、Redmine・GitHub・git から取り直す">↻</button>`)}</div>`
     + fcMemoHtml(i.id, i.subject || "") + fcProgHtml(i.id)
-    + `<dl>${row("tmux", slots)}${row("workspace", fcWsHtml(i.id))}${row("段階", stage)}${row("担当", ball)}${row("最新コメント", note)}${row("作業", work)}${row("ブランチ", brs)}${row("PR", prs)}${row("レビュー依頼", req)}${row("PR（会話）", prLinks)}${row("アーティファクト", arts)}</dl>`
+    + `<dl>${row("tmux", slots)}${row("workspace", fcWsHtml(i.id))}${row("段階", stage)}${row("担当", ball)}${row("最新コメント", note)}${row("作業", work)}${row("ブランチ", brs)}${row("PR", prs)}${row("レビュー依頼", req)}${row("PR（会話）", prLinks)}${row("別チケットの PR", prOtherLinks)}${row("アーティファクト", arts)}</dl>`
     + (here ? "" : `<div class="fc-pop-foot">押すと Redmine 欄のその行を開きます（無ければ Redmine を開きます）</div>`);
 }
 // 吹き出しのアイコン（行には置かず、ステータスの行の右端にまとめる）: ⧉ コピー・▶ tmux の枠に送る・✎ メモに足す・監視/☰ その欄の行へ移動。

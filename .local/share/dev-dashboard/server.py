@@ -3341,6 +3341,30 @@ SHANAI_URL = re.compile(r"^https?://design\.corich\.jp/stage_ticket/ct-artifacts
 TICKET_LINKS_MAX = 40  # 吹き出しは最新1件＋「他 N 件」で開閉するので多くてよい（2026-12-14 8→40）
 
 
+pr_meta_cache = {}  # (owner, repo, number) -> ({title, author, state}, 取った時刻)
+
+
+def pr_meta(owner, repo, num):
+    """PR の件名・作った人・状態（gh。1 日覚える。取れなければ 1 時間は取りに行かない）。吹き出しの「PR（会話）」に添える。"""
+    key = (owner, repo, str(num))
+    hit = pr_meta_cache.get(key)
+    if hit and time.time() - hit[1] < 86400:
+        return hit[0]
+    meta = {}
+    try:
+        gh = shutil.which("gh") or "/opt/homebrew/bin/gh"
+        out = subprocess.run([gh, "api", f"repos/{owner}/{repo}/pulls/{num}", "--jq",
+                              '[.title, .user.login, (if .merged_at then "merged" else .state end)] | @tsv'],
+                             capture_output=True, text=True, timeout=15)
+        if out.returncode == 0 and out.stdout.strip():
+            t, a, st = (out.stdout.rstrip("\n").split("\t") + ["", "", ""])[:3]
+            meta = {"title": t, "author": a, "state": st}
+    except Exception:
+        pass
+    pr_meta_cache[key] = (meta, time.time() if meta else time.time() - 86400 + 3600)
+    return meta
+
+
 def ticket_links(n, shown):
     """会話ログのリンク一覧から、そのチケットのアーティファクトと PR の URL（新しい順）。吹き出しに出す。
     shown: 吹き出しの PR・レビュー依頼の行に既に出ている PR の URL（重ねて出さない）。"""
@@ -3365,7 +3389,13 @@ def ticket_links(n, shown):
             if url in seen:
                 continue
             seen.add(url)
-            prs.append({"url": url, "repo": p.group(2), "number": int(p.group(3)), "ts": v["ts"]})
+            # PR の件名（gh・1日覚える）から「#番号」を取り、吹き出しにどのチケットの PR かを出す（2026-12-14 ユーザー
+            # 「リンク張るときはチケット番号が分かると嬉しい」。#12938 の吹き出しに #15079 の front#805 が出ていた）
+            meta = pr_meta(p.group(1), p.group(2), p.group(3))
+            tk = re.search(r"#(\d{4,6})\b", meta.get("title", ""))
+            prs.append({"url": url, "repo": p.group(2), "number": int(p.group(3)), "ts": v["ts"],
+                        "title": meta.get("title", ""), "author": meta.get("author", ""), "state": meta.get("state", ""),
+                        "ticket": tk.group(1) if tk else ""})
     return {"artifacts": arts, "pr_links": prs}
 
 
