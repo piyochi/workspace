@@ -1302,7 +1302,8 @@ def slot_send(n, cmd, tickets, launch=None, free=""):
 
 
 LINK_URL = re.compile(r"https?://[^\s<>()\[\]{}\"'`|*、。，）」』]+")  # * は Markdown の太字なので URL に含めない
-LINK_DAYS = 7
+LINK_DAYS = 7        # リンク一覧（/api/links）に出す日数
+LINK_KEEP_DAYS = 60  # 集めて持っておく日数。チケットの吹き出しの資料・PR はこの範囲から出す（2026-12-14 #12938: 7 日では古い資料が消えた）
 ENV_DIRS = {"ticket_v2": "env1", "ticket_v2_second": "env2", "ticket_v2_third": "env3", "ticket_v2_fourth": "env4",
             "ticket_v2_fifth": "env5", "ticket_v2_sixth": "env6"}
 links_lock = threading.Lock()
@@ -1495,7 +1496,7 @@ def scan_links_once():
 
     ユーザーの入力・道具の結果は見ない。同じ URL は初めて出た時刻で1件にまとめる。
     """
-    limit = time.time() - LINK_DAYS * 86400
+    limit = time.time() - LINK_KEEP_DAYS * 86400
     files = [(f, "claude") for f in glob.glob(os.path.join(HOME, ".claude", "projects", "*", "*.jsonl"))]
     files += [(f, "codex") for f in glob.glob(os.path.join(HOME, ".codex", "sessions", "*", "*", "*", "*.jsonl"))]
     for path, kind in files:
@@ -1673,7 +1674,8 @@ def spec_qa_query(cat, q, unsure, offset, limit):
 
 def links_query(cat, q, offset, limit):
     with links_lock:
-        items = sorted(links.values(), key=lambda v: v["ts"], reverse=True)
+        shown_from = time.time() - LINK_DAYS * 86400
+        items = sorted((v for v in links.values() if v["ts"] >= shown_from), key=lambda v: v["ts"], reverse=True)
     cats = {}
     for v in items:
         cats[v["cat"]] = cats.get(v["cat"], 0) + 1
@@ -3329,7 +3331,9 @@ def focus_view(only=None, fresh=False):
 
 PR_URL = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)")
 ARTIFACT_ID = re.compile(r"^https://claude\.ai/(?:code/)?artifact/([\w-]+)")
-TICKET_LINKS_MAX = 8
+# 社内資料（na-shanai。design.corich.jp の stage_ticket/ct-artifacts/<人>/<名前>/。2026-12-14 からレポートの上げ先）
+SHANAI_URL = re.compile(r"^https?://design\.corich\.jp/stage_ticket/ct-artifacts/[\w.-]+/([\w.-]+)/")  # 名前の後の / まで（一覧の index.html は拾わない）
+TICKET_LINKS_MAX = 40  # 吹き出しは最新1件＋「他 N 件」で開閉するので多くてよい（2026-12-14 8→40）
 
 
 def ticket_links(n, shown):
@@ -3339,8 +3343,14 @@ def ticket_links(n, shown):
         vs = sorted((v for v in links.values() if v.get("ticket") == n), key=lambda v: -v["ts"])
     arts, prs, seen = [], [], set(shown)
     for v in vs:
-        a, p = ARTIFACT_ID.match(v["url"]), PR_URL.match(v["url"])
-        if a and len(arts) < TICKET_LINKS_MAX and a.group(1) not in seen:
+        a, p, sh = ARTIFACT_ID.match(v["url"]), PR_URL.match(v["url"]), SHANAI_URL.match(v["url"])
+        if sh and len(arts) < TICKET_LINKS_MAX:
+            url = sh.group(0)  # 資料の index.html・#… はフォルダの URL にまとめる
+            if url in seen:
+                continue
+            seen.add(url)
+            arts.append({"url": url, "title": "社内資料: " + sh.group(1), "ts": v["ts"]})
+        elif a and len(arts) < TICKET_LINKS_MAX and a.group(1) not in seen:
             seen.add(a.group(1))
             with artifact_lock:
                 info = artifacts["ids"].get(a.group(1)) or {}
@@ -4869,7 +4879,10 @@ def na_to_send(slot, text, busy=False):
     if not pane:
         return False, f"{TMUX_SESSION} に送り先以外の枠がありません"
     try:
-        r = subprocess.run([sys.executable, NA_TO, str(slot), text] + (["--busy"] if busy else []), capture_output=True, text=True, timeout=(360 if text.strip() == "/clear" else 60),  # /clear は env_reset.py（release へ戻して pull）の分を待つ
+        # na_to.py は表示名（3・3-sub）で受け取る（2026-12-13 から。中の番号 n を渡すと「書き方」で止まる）
+        n = int(slot)
+        name = str((n + 1) // 2) if n % 2 else f"{n // 2}-sub"
+        r = subprocess.run([sys.executable, NA_TO, name, text] + (["--busy"] if busy else []), capture_output=True, text=True, timeout=(360 if text.strip() == "/clear" else 60),  # /clear は env_reset.py（release へ戻して pull）の分を待つ
                            env={**os.environ, "TMUX_PANE": pane})
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, f"送信の処理が失敗: {e}"
