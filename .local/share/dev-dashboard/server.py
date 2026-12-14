@@ -1306,7 +1306,7 @@ def slot_send(n, cmd, tickets, launch=None, free=""):
     return {"ok": False, "message": f"{p['title']} に「{text}」を送りましたが、動き出しを確認できませんでした。画面を見てください"}, 200
 
 
-LINK_URL = re.compile(r"https?://[^\s<>()\[\]{}\"'`|*、。，）」』]+")  # * は Markdown の太字なので URL に含めない
+LINK_URL = re.compile(r"https?://[^\s<>()\[\]{}\"'`|*\u0080-\uffff]+")  # * は Markdown の太字。日本語など ASCII 以外の文字で URL を終える（全角の「（」まで拾っていた。2026-12-14）
 LINK_DAYS = 7        # リンク一覧（/api/links）に出す日数
 LINK_KEEP_DAYS = 60  # 集めて持っておく日数。チケットの吹き出しの資料・PR はこの範囲から出す（2026-12-14 #12938: 7 日では古い資料が消えた）
 ENV_DIRS = {"ticket_v2": "env1", "ticket_v2_second": "env2", "ticket_v2_third": "env3", "ticket_v2_fourth": "env4",

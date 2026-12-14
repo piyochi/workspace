@@ -467,9 +467,9 @@ for swap_script in /tmp/claude-monitor-swap-*.sh; do
   if [ "$win" = "$CURRENT_WIN" ]; then
     # monitor（環境1〜6の Claude・Codex を対で並べる12枠）は環境番号で引く（2026-12-13）:
     #   Alt+N → 環境N の Claude（枠 2N-1）・Alt+Shift+N（引数「N s」）→ 環境N の Codex（枠 2N）
-    # ほかの窓（vim・envs・servers）は今までどおり Alt+N = 枠N。Alt+Shift+N は何もしない
+    # ほかの窓（envs・servers）は今までどおり Alt+N = 枠N。Alt+Shift+N は何もしない
     name=$(grep "^NAME=" "$swap_script" 2>/dev/null | cut -d'"' -f2)
-    if [ "$name" = "monitor" ]; then
+    if [ "$name" = "monitor" ] || [ "$name" = "vim" ]; then  # vim も Alt+N → 環境N の api・Alt+Shift+N → 環境N の app（2026-12-14）
       [ "$TARGET" -ge 1 ] 2>/dev/null && [ "$TARGET" -le 6 ] || exit 0
       if [ "$2" = "s" ]; then TARGET=$((2 * TARGET)); else TARGET=$((2 * TARGET - 1)); fi
     elif [ "$2" = "s" ]; then
@@ -755,7 +755,7 @@ tmux set-option -w -t "$WIN_ID" pane-border-format ' #{?#{==:#{@ai_state},wait},
 
 # monitor（環境1〜6の対の12枠）は、枠の上の表示だけを環境番号に変える（[11] → [6]・[12] → [6-sub]。2026-12-13）。
 # @cm_title は「[n] …」のまま残す（hub・ct-link・ct-pr-turn が \[(\d+)\] で枠を引くため）
-if [[ "$MONITOR_NAME" == "monitor" && $NUM -eq 12 ]]; then
+if [[ ( "$MONITOR_NAME" == "monitor" || "$MONITOR_NAME" == "vim" ) && $NUM -eq 12 ]]; then  # vim（環境1〜6の api・app の12枠）も同じ（2026-12-14）
   # 「[n] → …」は MAIN（元の枠）が n の場所に移ったもの。表示は ★ MAIN にする
   LABEL_EXPR='#{s/>/]/:#{s/</[/:#{s/\[1\]/<1>/:#{s/\[2\]/<1-sub>/:#{s/\[3\]/<2>/:#{s/\[4\]/<2-sub>/:#{s/\[5\]/<3>/:#{s/\[6\]/<3-sub>/:#{s/\[7\]/<4>/:#{s/\[8\]/<4-sub>/:#{s/\[9\]/<5>/:#{s/\[10\]/<5-sub>/:#{s/\[11\]/<6>/:#{s/\[12\]/<6-sub>/:#{s/^\[[0-9]+\] → .*$/★ MAIN/:@cm_title}}}}}}}}}}}}}}}'
   fmt=$(tmux show-options -w -v -t "$WIN_ID" pane-border-format)

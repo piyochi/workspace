@@ -3679,7 +3679,7 @@ fetch("/api/job").then((r) => r.json()).then((j) => { renderJob(j); if (j.runnin
     const m = part.match(/^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/);
     return `<a class="mv-mdlink" href="${esc(m[2])}" target="_blank" rel="noopener" title="${esc(m[2])}">${esc(m[1])}</a>`;
   }).join("");
-  const linkifyAuto = (line) => esc(line).split(/(https?:\/\/[^\s<>"']+)/).map((part, i) => {
+  const linkifyAuto = (line) => esc(line).split(/(https?:\/\/[^\s<>"'\u0080-\uffff]+)/).map((part, i) => {
     // 長い URL は1行で切り、マウスを乗せると URL 全体を出す（ページのタイトルには置き換えない）
     if (i % 2) return `<a class="mv-url" href="${part}" target="_blank" rel="noopener" title="${part}">${part}</a>`;
     return part.replace(/#(\d{4,6})(?!\d)/g, (t, n) => {
