@@ -1375,7 +1375,13 @@ function focusPopHtml(i, here) {
   const prOwn = (i.pr_links || []).filter((p) => !p.ticket || String(p.ticket) === String(i.id));
   const prOther = (i.pr_links || []).filter((p) => p.ticket && String(p.ticket) !== String(i.id));
   const prLinks = prOwn.map(prLine).join("");
-  const prOtherLinks = prOther.map(prLine).join("");
+  // 別チケットの PR は「#番号」だけを並べ、説明（PR・作った人・状態・件名・会話の日）はマウスを乗せたときに出す。
+  // 3件以上なら2件だけ出して残りは「他 N 件」で開く（2026-12-14 ユーザー）
+  const prOtherOne = (p) => `<a class="fc-pr-other" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="${esc([
+    `${p.repo === "ticket_v2" ? "front" : p.repo === "ticket_v2_api" ? "api" : p.repo}#${p.number}${p.author ? ` ${p.author}` : ""}${prState[p.state] ? `・${prState[p.state]}` : ""}`,
+    p.title, `${fcDate(p.ts * 1000)} の会話`].filter(Boolean).join("\n"))}">#${esc(p.ticket)}</a>`;
+  const prOtherLinks = !prOther.length ? "" : `<div>${prOther.slice(0, 2).map(prOtherOne).join(" ")}</div>`
+    + (prOther.length > 2 ? `<details class="fc-more"><summary>他 ${prOther.length - 2} 件</summary><div>${prOther.slice(2).map(prOtherOne).join(" ")}</div></details>` : "");
   // アーティファクトは1件1行（長いタイトルは「…」）。2件以上なら最新だけ出し、残りは「他 N 件」で開閉する
   const artLine = (a) => `<div class="fc-art"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer" title="${esc([a.title, a.url].filter(Boolean).join("\n"))}">${esc(a.title || a.url.replace(/^https:\/\//, ""))}</a><span class="fc-when">${fcDate(a.ts * 1000)}</span></div>`;
   const artList = i.artifacts || [];
