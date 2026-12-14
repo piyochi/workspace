@@ -433,6 +433,11 @@ def prompt_text(entry):
         content = "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
     if not isinstance(content, str):
         return ""
+    # 入力全体が1つの貼り付け（<pasted_content>）だけのときは中身を入力として扱う。hub の na_to.py が送る複数行の依頼は
+    # Claude Code が貼り付けにまとめるため（2026-12-14 #15207: [3] の依頼のチケット番号が取れず、吹き出しに資料が出なかった）
+    only = re.fullmatch(r"\s*<pasted_content\b[^>]*>\n?(.*?)\n?</pasted_content[^>]*>\s*", content, re.S)
+    if only:
+        content = only.group(1)
     if content.lstrip().startswith("<"):
         # /ct-redmine 14747 のようなスラッシュコマンドは <command-args> に入力が入る。それ以外の差し込みは除く
         m = re.search(r"<command-args>(.*?)</command-args>", content, re.S)
