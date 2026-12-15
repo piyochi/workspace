@@ -3337,7 +3337,18 @@ def focus_view(only=None, fresh=False):
 PR_URL = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)")
 ARTIFACT_ID = re.compile(r"^https://claude\.ai/(?:code/)?artifact/([\w-]+)")
 # 社内資料（na-shanai。design.corich.jp の stage_ticket/ct-artifacts/<人>/<名前>/。2026-12-14 からレポートの上げ先）
-SHANAI_URL = re.compile(r"^https?://design\.corich\.jp/stage_ticket/ct-artifacts/[\w.-]+/([\w.-]+)/")  # 名前の後の / まで（一覧の index.html は拾わない）
+SHANAI_URL = re.compile(r"^https?://design\.corich\.jp/stage_ticket/ct-artifacts/([\w.-]+/[\w.-]+)/")  # 名前の後の / まで（一覧の index.html は拾わない）
+# 社内資料のタイトルの台帳（{"<人>/<名前>": "<title>"}）。na-shanai が上げたときに ~/.local/share/ticket-v2/bin/shanai_title.py で書く
+# （サーバーは Basic 認証でダッシュボードからは読めないため。2026-12-15 ユーザー「ちゃんとタイトルを書いて欲しい」）
+SHANAI_TITLES = os.path.expanduser("~/.local/share/ticket-v2/shanai_titles.json")
+
+
+def shanai_titles():
+    try:
+        with open(SHANAI_TITLES, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 TICKET_LINKS_MAX = 40  # 吹き出しは最新1件＋「他 N 件」で開閉するので多くてよい（2026-12-14 8→40）
 
 
@@ -3370,15 +3381,16 @@ def ticket_links(n, shown):
     shown: 吹き出しの PR・レビュー依頼の行に既に出ている PR の URL（重ねて出さない）。"""
     with links_lock:
         vs = sorted((v for v in links.values() if v.get("ticket") == n), key=lambda v: -v["ts"])
-    arts, prs, seen = [], [], set(shown)
+    arts, shanai, prs, seen = [], [], [], set(shown)
+    stitles = shanai_titles() if any(SHANAI_URL.match(v["url"]) for v in vs) else {}
     for v in vs:
         a, p, sh = ARTIFACT_ID.match(v["url"]), PR_URL.match(v["url"]), SHANAI_URL.match(v["url"])
-        if sh and len(arts) < TICKET_LINKS_MAX:
+        if sh and len(shanai) < TICKET_LINKS_MAX:
             url = sh.group(0)  # 資料の index.html・#… はフォルダの URL にまとめる
             if url in seen:
                 continue
             seen.add(url)
-            arts.append({"url": url, "title": "社内資料: " + sh.group(1), "ts": v["ts"]})
+            shanai.append({"url": url, "title": stitles.get(sh.group(1)) or sh.group(1).split("/", 1)[1], "ts": v["ts"]})
         elif a and len(arts) < TICKET_LINKS_MAX and a.group(1) not in seen:
             seen.add(a.group(1))
             with artifact_lock:
@@ -3396,7 +3408,7 @@ def ticket_links(n, shown):
             prs.append({"url": url, "repo": p.group(2), "number": int(p.group(3)), "ts": v["ts"],
                         "title": meta.get("title", ""), "author": meta.get("author", ""), "state": meta.get("state", ""),
                         "ticket": tk.group(1) if tk else ""})
-    return {"artifacts": arts, "pr_links": prs}
+    return {"artifacts": arts, "shanai": shanai, "pr_links": prs}
 
 
 HIST_DAYS = 30

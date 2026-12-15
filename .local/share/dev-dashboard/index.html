@@ -1384,15 +1384,17 @@ function focusPopHtml(i, here) {
     + (prOther.length > 2 ? `<details class="fc-more"><summary>他 ${prOther.length - 2} 件</summary><div>${prOther.slice(2).map(prOtherOne).join(" ")}</div></details>` : "");
   // アーティファクトは1件1行（長いタイトルは「…」）。2件以上なら最新だけ出し、残りは「他 N 件」で開閉する
   const artLine = (a) => `<div class="fc-art"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer" title="${esc([a.title, a.url].filter(Boolean).join("\n"))}">${esc(a.title || a.url.replace(/^https:\/\//, ""))}</a><span class="fc-when">${fcDate(a.ts * 1000)}</span></div>`;
-  const artList = i.artifacts || [];
-  const arts = !artList.length ? "" : artLine(artList[0]) + (artList.length > 1
-    ? `<details class="fc-more"><summary>他 ${artList.length - 1} 件</summary>${artList.slice(1).map(artLine).join("")}</details>` : "");
+  // 社内資料（design.corich.jp）もアーティファクトと同じ形で、その上の行に出す（2026-12-15 ユーザー）
+  const artRows = (list) => !list.length ? "" : artLine(list[0]) + (list.length > 1
+    ? `<details class="fc-more"><summary>他 ${list.length - 1} 件</summary>${list.slice(1).map(artLine).join("")}</details>` : "");
+  const arts = artRows(i.artifacts || []);
+  const shanai = artRows(i.shanai || []);
   return `<div class="fc-pop-title"><span>${i.url ? ext(i.url, `#${i.id}`) : `#${i.id}`}${esc(i.subject || "（件名なし）")}</span>`
       + `</div>`
     + `<div class="fc-pop-tags">${tags}${fcPopBtnsHtml(i.id, i.subject || "", i.url || "",
         `<button type="button" class="fc-pop-re" data-re="${esc(i.id)}" title="覚えている分を使わずに、Redmine・GitHub・git から取り直す">↻</button>`)}</div>`
     + fcMemoHtml(i.id, i.subject || "") + fcProgHtml(i.id)
-    + `<dl>${row("tmux", slots)}${row("workspace", fcWsHtml(i.id))}${row("段階", stage)}${row("担当", ball)}${row("最新コメント", note)}${row("作業", work)}${row("ブランチ", brs)}${row("PR", prs)}${row("レビュー依頼", req)}${row("PR（会話）", prLinks)}${row("別チケットの PR", prOtherLinks)}${row("アーティファクト", arts)}</dl>`
+    + `<dl>${row("tmux", slots)}${row("workspace", fcWsHtml(i.id))}${row("段階", stage)}${row("担当", ball)}${row("最新コメント", note)}${row("作業", work)}${row("ブランチ", brs)}${row("PR", prs)}${row("レビュー依頼", req)}${row("PR（会話）", prLinks)}${row("別チケットの PR", prOtherLinks)}${row("社内資料", shanai)}${row("アーティファクト", arts)}</dl>`
     + (here ? "" : `<div class="fc-pop-foot">押すと Redmine 欄のその行を開きます（無ければ Redmine を開きます）</div>`);
 }
 // 吹き出しのアイコン（行には置かず、ステータスの行の右端にまとめる）: ⧉ コピー・▶ tmux の枠に送る・✎ メモに足す・監視/☰ その欄の行へ移動。
