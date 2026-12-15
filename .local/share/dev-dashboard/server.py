@@ -2341,8 +2341,11 @@ def refresh_reviews():
             review_cache["mine"].update(mine)
         if rows is not None:
             review_cache["requested"] = requested
+            review_cache["requested_ok"] = True  # 新着の判定は、レビュー依頼の一覧を一度でも取れてから（tickets_view の ready）
         if rrows is not None:
             review_cache["reviewed"] = reviewed
+        if ok:
+            review_cache["mine_ok"] = True
         review_cache["at"] = time.time()
 
 
@@ -2839,8 +2842,16 @@ def releases_view(force=False):
 
 
 def tickets_view(force=False):
+    # 新着を判定してよいかは、理由（レビュー依頼など）を写す「前」に決める。写した後に初回の取得が終わると、
+    # 空の理由で判定してしまう（2026-12-15 Codex の調査: 11:48 の #15058 はこの順番の競合と見られる）
+    with pr_lock:
+        ready0 = review_cache.get("requested_ok", False) and review_cache.get("mine_ok", False)
+        gh_at = review_cache["at"]
     order = watch_order()
     reasons = tickets_reasons()
+    with pr_lock:
+        if review_cache["at"] != gh_at:  # 理由を写している間に GitHub の取得が入れ替わった → どちらの世代か決められないので今回は判定しない
+            ready0 = False
     ws = ws_by_ticket()
     for n, lst in ws.items():
         parts = [f"{v['env']} " + "・".join(x for x in (f"未push {v['unpushed']}" if v["unpushed"] else "", f"未コミット {v['dirty']}" if v["dirty"] else "") if x) for v in lst]
@@ -2906,9 +2917,12 @@ def tickets_view(force=False):
             tickets_hidden_save(keep_hidden)
     # 起動の直後で GitHub のレビュー依頼・PR をまだ取れていないときは、新着の判定をしない（理由が欠けた状態を「見た」にし、
     # 取れた後で同じレビュー依頼を新着にしていた。2026-12-15 10:06 の再起動の後に #15058 が「レビュー依頼」で届いた）
-    ready = bool(review_cache["at"]) and bool(rv.get("pr_at"))
+    # 取りに行った時刻（at）だけでは足りない: 起動直後の gh search が失敗するとレビュー依頼の一覧が空のまま at が入り、
+    # 次に取れたときに同じレビュー依頼を新着にしていた（2026-12-15 11:48 の再起動の後に #15058 がまた届いた）
+    ready = ready0 and bool(rv.get("pr_at"))
+    gen = [gh_at, rv.get("fetched_at") or 0]  # 世代: GitHub（レビュー依頼・PR）と Redmine（担当）の取得時刻
     return {"fetched_at": rv["fetched_at"], "pr_at": rv.get("pr_at"), "review_at": review_cache["at"], "order": order, "items": items,
-            **(tknew_update(items) if ready else tknew_peek())}
+            "tk_ready": ready, "tk_gen": gen, **(tknew_update(items, gen) if ready else tknew_peek())}
 
 
 # ---- 下のメニューの「チケット」の新着（2026-12-11〜 サーバーで判定する）----
@@ -2945,7 +2959,43 @@ def _tknew_seen_of(i):
     return {"t": i.get("turn"), "k": [r["kind"] for r in i.get("reasons") or []], "at": time.time() * 1000}
 
 
-def tknew_update(items):
+def _tknew_seen_merge(old, i, gen):
+    """「見た」状態を今の行で更新する。ただし前に見た理由（レビュー依頼・担当など）が消えた・自分の番でなくなったときは、
+    その場では消さず、GitHub と Redmine の両方を取り直した後（gen の両方が欠けを見つけた時より新しい）もまだ無いときに初めて消す。
+    1回だけ取得が欠けた状態を「見た」にすると、戻ったときに同じものを新着にしてしまうため（2026-12-15 #15058 が3回。Codex の提案・レビュー）。
+    gen が None（手で既読にしたとき・古い一覧のことがある）は何も消さず、欠けの記録（miss）もそのまま残す。"""
+    cur = _tknew_seen_of(i)
+    if not old:
+        return cur
+    miss = dict(old.get("miss") or {})
+    newer = lambda m: gen is not None and m is not None and gen[0] > m[0] and gen[1] > m[1]
+    keep = list(cur["k"])
+    for k in old.get("k") or []:
+        if k in keep:
+            continue
+        if newer(miss.get(k)):
+            miss.pop(k, None)  # 両方を取り直しても無い → 本当に消えた
+            continue
+        keep.append(k)
+        if gen is not None and k not in miss:
+            miss[k] = list(gen)
+    t = cur["t"]
+    if old.get("t") == "me" and t != "me":
+        if newer(miss.get("@t")):
+            miss.pop("@t", None)
+        else:
+            t = "me"
+            if gen is not None and "@t" not in miss:
+                miss["@t"] = list(gen)
+    if gen is not None:  # 今の一覧で理由が戻っていれば、その欠けの記録は消す（手で既読のときは古い一覧かもしれないので消さない）
+        miss = {k: v for k, v in miss.items() if (cur["t"] != "me" if k == "@t" else k not in cur["k"])}
+    out = {"t": t, "k": keep, "at": cur["at"]}
+    if miss:
+        out["miss"] = miss
+    return out
+
+
+def tknew_update(items, gen=None):
     """新着（番号 -> 種類）と記録（古い順・最大30件）を返す。新着でないものは今の状態を「見た」にする（相手の番へ移ったのも覚えて戻りを拾う）。"""
     with tknew_lock:
         st = _json_load(TKNEW_FILE, None)
@@ -2961,7 +3011,7 @@ def tknew_update(items):
             if k:
                 new[n] = k
             else:
-                seen[n] = _tknew_seen_of(i)
+                seen[n] = _tknew_seen_merge(seen.get(n), i, gen)
         now = time.time() * 1000
         for n, k in new.items():
             if not any(e["id"] == n and e["kind"] == k and not e.get("seen") for e in log):
@@ -2992,9 +3042,18 @@ def tknew_mark_seen(ids):
         st = _json_load(TKNEW_FILE, {"seen": {}, "log": [], "new": {}})
         want, items = set(ids), {str(i["id"]): i for i in (view_tickets_last.get("items") or [])}
         for n in want:
-            st.get("new", {}).pop(n, None)
-            if n in items:
-                st.setdefault("seen", {})[n] = _tknew_seen_of(items[n])
+            kind = st.get("new", {}).pop(n, None)
+            old = st.get("seen", {}).get(n)
+            if kind or n in items or old:
+                sn = (_tknew_seen_merge(old, items[n], None) if n in items
+                      else {**old, "k": list(old.get("k") or [])} if old else {"t": "me", "k": [], "at": time.time() * 1000})
+                # 既読にした新着の理由は必ず「見た」に入れる（一覧がまだ古く、その理由が載っていなくても、次の判定で同じ新着に戻さない）
+                need = {"レビュー依頼": "review_req", "担当に": "assigned"}.get(kind or "")
+                if need and need not in sn["k"]:
+                    sn["k"].append(need)
+                if kind in ("新規", "戻り"):
+                    sn["t"] = "me"
+                st.setdefault("seen", {})[n] = sn
         for e in st.get("log", []):
             if e["id"] in want:
                 e["seen"] = True
