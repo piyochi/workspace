@@ -3642,7 +3642,10 @@ def title_cmd_tickets(line, kind):
         cmds = [line]
     found = None
     for cmd in cmds:
-        for m in (TITLE_CMD.finditer(cmd) if kind != "claude" else [TITLE_CMD.match(cmd)] if TITLE_CMD.match(cmd) else []):
+        # Claude は「redmine.sh show N; TMUX_PANE=$TMUX_PANE ~/bin/tmux-title ticket N」のように後ろに連ねることがあるので、
+        # ; && || 改行で区切った各コマンドの先頭（環境変数の代入を除く）を見る（2026-12-15 #15497 を担当外の調査で拾えなかった）
+        segs = [re.sub(r"^(?:\w+=\S*\s+)*", "", x) for x in re.split(r"\s*(?:;|&&|\|\||\n)\s*", cmd)] if kind == "claude" else []
+        for m in (TITLE_CMD.finditer(cmd) if kind != "claude" else [x for x in map(TITLE_CMD.match, segs) if x]):
             found = [] if m.group(5) else list(dict.fromkeys(re.findall(r"1\d{4}", m.group(2) or m.group(4) or "")))
     return found
 
