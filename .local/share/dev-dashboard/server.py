@@ -2904,8 +2904,11 @@ def tickets_view(force=False):
     if keep_hidden != hidden:
         with tickets_lock:
             tickets_hidden_save(keep_hidden)
+    # 起動の直後で GitHub のレビュー依頼・PR をまだ取れていないときは、新着の判定をしない（理由が欠けた状態を「見た」にし、
+    # 取れた後で同じレビュー依頼を新着にしていた。2026-12-15 10:06 の再起動の後に #15058 が「レビュー依頼」で届いた）
+    ready = bool(review_cache["at"]) and bool(rv.get("pr_at"))
     return {"fetched_at": rv["fetched_at"], "pr_at": rv.get("pr_at"), "review_at": review_cache["at"], "order": order, "items": items,
-            **tknew_update(items)}
+            **(tknew_update(items) if ready else tknew_peek())}
 
 
 # ---- 下のメニューの「チケット」の新着（2026-12-11〜 サーバーで判定する）----
@@ -2975,6 +2978,13 @@ def tknew_update(items):
         if st != _json_load(TKNEW_FILE, None):
             _json_save(TKNEW_FILE, st)
         return {"new": new, "log": st["log"], "log_imported": bool(st.get("imported"))}
+
+
+def tknew_peek():
+    """記録を変えずに今の新着と記録を返す（起動直後の判定待ちのとき）。"""
+    with tknew_lock:
+        st = _json_load(TKNEW_FILE, {"seen": {}, "log": [], "new": {}})
+        return {"new": st.get("new", {}), "log": st.get("log", []), "log_imported": bool(st.get("imported"))}
 
 
 def tknew_mark_seen(ids):
